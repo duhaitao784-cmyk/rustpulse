@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+
+fail() {
+    echo "RustPulse: $1" >&2
+    exit 1
+}
+
+# 读取暂存区，避免把尚未 git add 的改动算进本次提交。
+package_version() {
+    awk -F '"' '
+        /^\[/ { package = ($0 == "[package]") }
+        package && /^version[[:space:]]*=/ { print $2; exit }
+    '
+}
+
+version=$(git show :Cargo.toml | package_version)
+tag="v$version"
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+    fail "请在 Cargo.toml 中填写三段式版本号。"
+
+if git rev-parse --verify --quiet HEAD >/dev/null; then
+    previous=$(git show HEAD:Cargo.toml | package_version)
+    first=$(printf '%s\n' "$version" "$previous" | sort -V | head -n 1)
+    [ "$first" != "$version" ] || fail "请将版本号从 $previous 递增。"
+fi
+if git show-ref --verify --quiet "refs/tags/$tag"; then
+    fail "标签 $tag 已存在，请使用新版本。"
+fi
+
+locked=$(git show :Cargo.lock | awk -F '"' '
+    /^name = / { name = $2 }
+    name == "rustpulse" && /^version = / { print $2; exit }
+')
+[ "$locked" = "$version" ] || fail "请运行 cargo check 并暂存更新后的 Cargo.lock。"
+
+awk -v tag="$tag" 'NR == 1 { valid = (index($0, tag " ") == 1 && NF > 1) }
+    END { exit !valid }' "$1" ||
+    fail "提交标题应为「$tag 简短说明」。"
+
+if git diff --cached --quiet -- CHANGELOG.md; then
+    fail "请为 $tag 编写并暂存更新日志。"
+fi
+git show :CHANGELOG.md | awk -v tag="$tag" '
+    /^## / {
+        if (seen || $2 != tag || $3 != "-" || $4 !~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) exit
+        seen = 1
+    }
+    seen && /^- [^[:space:]]/ { note = 1; exit }
+    END { exit !note }
+' || fail "请在 CHANGELOG.md 顶部添加「## $tag - YYYY-MM-DD」和至少一条以「- 」开头的说明。"

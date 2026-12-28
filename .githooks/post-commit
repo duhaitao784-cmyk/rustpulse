@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+subject=$(git log -1 --format=%s)
+tag=${subject%% *}
+printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || exit 0
+
+# 不移动已有标签，确保历史版本始终指向原提交。
+git tag -a "$tag" -m "$subject" HEAD ||
+    echo "RustPulse: 提交已完成，但未能创建 $tag。请在推送前核对标签。" >&2
