@@ -2,13 +2,14 @@ use std::f32::consts::TAU;
 
 use egui::{Color32, Painter, Rect, pos2};
 
-/// 欢迎页的装饰波纹。只在窗口需要重绘时绘制，不启动采样或动画计时器。
+/// 侧边栏与设备横幅的静态装饰，不代表采样数据。
 pub(super) fn paint(painter: &Painter, area: Rect) {
-    for layer in (0..48).rev() {
-        let depth = layer as f32 / 47.0;
-        let points = (0..=200)
+    let steps = (area.width() / 4.0).clamp(55.0, 180.0) as usize;
+    for layer in (0..30).rev() {
+        let depth = layer as f32 / 29.0;
+        let points = (0..=steps)
             .map(|i| {
-                let x = i as f32 / 200.0;
+                let x = i as f32 / steps as f32;
                 let y = 0.71 + 0.12 * depth
                     - 0.097 * (TAU * 1.8 * (x - 0.18) - 2.1 * depth).cos()
                     - 0.035 * (TAU * 3.4 * (x - 0.21) + 3.2 * depth).cos();
@@ -22,7 +23,9 @@ pub(super) fn paint(painter: &Painter, area: Rect) {
         let stroke = egui::epaint::PathStroke::new_uv(1.0, move |_, pos| {
             let x = (pos.x - area.left()) / area.width();
             let glow = (TAU * (x - 0.24)).cos().powi(2) * (1.0 - depth);
+            let fade = (x * 6.0).clamp(0.0, 1.0);
             Color32::from_rgba_unmultiplied(255, (60.0 + 106.0 * glow) as u8, 44, opacity)
+                .gamma_multiply(fade)
         });
         painter.line(points, stroke);
     }
