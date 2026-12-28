@@ -1,7 +1,40 @@
 use super::{Page, RustPulse};
+use crate::model::{Metrics, Process, ProcessKey, ProcessState, Sample, Snapshot};
 use eframe::App;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
 use egui_phosphor::regular as icons;
+use std::time::Instant;
+
+// 固定的交互测试数据只在测试编译时使用，不启动后台线程。
+fn sample() -> Snapshot {
+    let process = |name: &str, pid, cpu| Process {
+        key: ProcessKey { pid, started: 50 },
+        name: name.into(),
+        state: ProcessState::Running,
+        cpu_percent: Some(cpu),
+        memory_bytes: Some(10_485_760),
+        read_bytes_sec: Some(1500.0),
+        write_bytes_sec: Some(0.0),
+    };
+    Snapshot {
+        sample: Sample {
+            at: Instant::now(),
+            local_time: "09:25:10".to_owned(),
+            metrics: Metrics {
+                cpu_percent: Some(18.2),
+                memory_percent: Some(50.0),
+                disk_mb_sec: Some(250.0),
+                network_mbps: Some(0.25),
+            },
+        },
+        processes: vec![
+            process("chrome.exe", 12648, 9.8),
+            process("Code.exe", 9512, 6.2),
+            process("Photos.exe", 7280, 0.0),
+            process("Notepad.exe", 17048, 0.4),
+        ],
+    }
+}
 
 struct Window {
     ctx: egui::Context,
@@ -15,7 +48,8 @@ impl Window {
     fn open(size: Vec2) -> Self {
         let ctx = egui::Context::default();
         let icon = eframe::icon_data::from_png_bytes(crate::ICON).unwrap();
-        let app = RustPulse::new(&ctx, icon);
+        let mut app = RustPulse::init(&ctx, icon);
+        app.update_data(Ok(sample()));
         let mut window = Self {
             ctx,
             app,
@@ -134,7 +168,7 @@ fn search_is_preserved_across_pages_and_escape_clears_it() {
         window.key(Key::Num1, Modifiers::CTRL);
         assert!(window.visible(expected).is_some());
         window.key(Key::Escape, Modifiers::NONE);
-        assert!(window.visible("12 个进程").is_some());
+        assert!(window.visible("4 个进程").is_some());
     }
 }
 
@@ -159,4 +193,103 @@ fn column_sort_and_metric_click_have_independent_targets() {
     assert!(window.visible("网络吞吐量").is_some());
     window.click("60 秒");
     assert!(window.visible("60 秒前").is_some());
+}
+
+#[test]
+fn refresh_preserves_search_and_selection_until_process_exits_or_pid_is_reused() {
+    let mut window = Window::open(crate::INITIAL_SIZE);
+    window.key(Key::F, Modifiers::CTRL);
+    window.draw(vec![Event::Text("9512".into())]);
+    window.click("Code.exe");
+    assert!(window.visible("已选中 PID 9512").is_some());
+    let mut changed = sample();
+    changed.processes[1].cpu_percent = Some(25.0);
+    changed.processes.reverse();
+    window.app.update_data(Ok(changed));
+    window.draw(vec![]);
+    assert!(window.visible("1 / 4 个进程").is_some());
+    assert!(window.visible("已选中 PID 9512").is_some());
+    assert!(window.visible("25.0%").is_some());
+
+    let mut reused = sample();
+    reused.processes[1].key.started += 1;
+    reused.processes[1].name = "新进程.exe".into();
+    window.app.update_data(Ok(reused));
+    window.draw(vec![]);
+    assert!(window.visible("新进程.exe").is_some());
+    assert!(window.visible("已选中 PID 9512").is_none());
+    window.click("新进程.exe");
+    let mut exited = sample();
+    exited.processes.remove(1);
+    window.app.update_data(Ok(exited));
+    window.draw(vec![]);
+    assert!(window.visible("没有匹配的进程").is_some());
+    assert!(window.visible("已选中 PID 9512").is_none());
+    window.app.update_data(Ok(sample()));
+    window.draw(vec![]);
+    assert!(window.visible("Code.exe").is_some());
+    assert!(window.visible("已选中 PID 9512").is_none());
+}
+
+#[test]
+fn missing_metrics_stay_at_the_end_in_both_sort_directions() {
+    let mut window = Window::open(crate::INITIAL_SIZE);
+    let mut data = sample();
+    data.processes[1].cpu_percent = None;
+    window.app.update_data(Ok(data));
+    window.draw(vec![]);
+    for arrow in [icons::ARROW_DOWN, icons::ARROW_UP] {
+        assert!(window.visible("—").is_some());
+        for name in ["chrome.exe", "Photos.exe", "Notepad.exe"] {
+            assert!(
+                window.visible(name).unwrap().top() < window.visible("Code.exe").unwrap().top()
+            );
+        }
+        window.click(arrow);
+    }
+}
+
+#[test]
+fn live_header_and_sampling_failures_are_visible_in_both_layouts() {
+    for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
+        let mut window = Window::open(size);
+        assert!(window.visible("示例数据").is_none());
+        assert!(window.visible("采样于 09:25:10").is_some());
+        window.click("实时 · 1 秒");
+        assert!(window.app.live.paused);
+        window.key(Key::Num2, Modifiers::CTRL);
+        assert!(window.visible("示例数据").is_none());
+        window.click("已暂停");
+        assert!(!window.app.live.paused);
+        window.key(Key::Num1, Modifiers::CTRL);
+        window.app.update_data(Err("无法采集，正在重试"));
+        window.draw(vec![]);
+        assert!(window.visible("采集异常").is_some());
+        assert!(window.visible("无法采集，正在重试").is_some());
+        assert!(window.visible("chrome.exe").is_none());
+        window.app.update_data(Ok(sample()));
+        window.draw(vec![]);
+        assert!(window.visible("chrome.exe").is_some());
+        assert!(window.visible("采集异常").is_none());
+    }
+}
+
+#[test]
+fn empty_and_partial_samples_show_no_invented_rates() {
+    let mut window = Window::open(crate::INITIAL_SIZE);
+    window.app.live.history.clear();
+    window.app.processes.update(Vec::new());
+    window.draw(vec![]);
+    assert!(window.visible("正在读取本机进程…").is_some());
+    window.key(Key::Num2, Modifiers::CTRL);
+    assert!(window.visible("正在采集本机数据…").is_some());
+    let mut warmup = sample();
+    warmup.sample.metrics = Metrics::default();
+    window.app.update_data(Ok(warmup));
+    window.draw(vec![]);
+    assert!(window.visible("— %").is_some());
+    window.app.update_data(Ok(sample()));
+    window.draw(vec![]);
+    assert!(window.visible("18.2 %").is_some());
+    assert!(window.visible("正在采集本机数据…").is_none());
 }

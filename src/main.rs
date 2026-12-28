@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod model;
+mod monitor;
 mod ui;
 
 const ICON: &[u8] = include_bytes!("../assets/icons/rustpulse.png");

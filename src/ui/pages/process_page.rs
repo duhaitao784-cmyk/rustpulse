@@ -1,67 +1,37 @@
+mod list;
+
 use super::Page;
-use crate::ui::preview::{self, Process};
+use crate::model::{Process, ProcessState};
 use crate::ui::{
-    components::{Resource, action, header, icon, metric_cards, panel, row},
+    LiveView,
+    components::{Resource, action, icon, metric_cards, panel, row},
     theme::{Theme, strong},
 };
 use egui::{Align2, FontId, Frame, Key, Rect, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
-use std::cmp::Ordering;
+use list::{Column, ProcessList};
 
 #[derive(Default)]
 pub struct ProcessPage {
-    query: String,
-    sort: Column,
-    ascending: bool,
-    selected: Option<u32>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-enum Column {
-    Name,
-    Pid,
-    State,
-    #[default]
-    Cpu,
-    Memory,
-    Disk,
-    Network,
-}
-
-impl Column {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Name => "进程名称",
-            Self::Pid => "PID",
-            Self::State => "状态",
-            Self::Cpu => "CPU",
-            Self::Memory => "内存",
-            Self::Disk => "磁盘",
-            Self::Network => "网络",
-        }
-    }
-
-    fn compare(self, a: &Process, b: &Process) -> Ordering {
-        match self {
-            Self::Name => a
-                .name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase()),
-            Self::Pid => a.pid.cmp(&b.pid),
-            Self::State => a.paused.cmp(&b.paused),
-            Self::Cpu => a.cpu.total_cmp(&b.cpu),
-            Self::Memory => a.memory.cmp(&b.memory),
-            Self::Disk => a.disk.total_cmp(&b.disk),
-            Self::Network => a.network.total_cmp(&b.network),
-        }
-    }
+    list: ProcessList,
+    reset_scroll: bool,
 }
 
 impl ProcessPage {
-    pub fn show(&mut self, ui: &mut Ui, t: Theme, shortcuts: bool) -> Option<Resource> {
-        let top = header(ui, Page::Processes.title(), t);
+    pub fn update(&mut self, data: Vec<Process>) {
+        self.list.update(data);
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        t: Theme,
+        live: &mut LiveView,
+        shortcuts: bool,
+    ) -> Option<Resource> {
+        let top = live.header(ui, Page::Processes.title(), t);
         let field = if top.width() >= 400.0 {
-            let width = (top.width() - 212.0).min(290.0);
+            let width = (top.width() - 218.0).min(290.0);
             Rect::from_center_size(
                 top.right_center() - vec2(width / 2.0, 0.0),
                 vec2(width, 38.0),
@@ -70,18 +40,23 @@ impl ProcessPage {
             ui.add_space(10.0);
             row(ui, 36.0)
         };
+        let previous_query = self.list.query.clone();
         self.search(ui, field, t, shortcuts);
+        if self.list.query != previous_query {
+            self.list.rebuild();
+            self.reset_scroll = true;
+        }
         // 窗口较低时优先保证搜索框、表头和列表同时可见。
         let requested = if ui.available_height() >= 420.0 {
             ui.add_space(20.0);
-            let card = metric_cards(ui, t, None);
+            let card = metric_cards(ui, t, live, None);
             ui.add_space(20.0);
             card
         } else {
             ui.add_space(12.0);
             None
         };
-        self.table(ui, t);
+        self.table(ui, t, live);
         requested
     }
 
@@ -91,10 +66,10 @@ impl ProcessPage {
             ui.memory_mut(|m| m.request_focus(id));
         }
         if shortcuts
-            && !self.query.is_empty()
+            && !self.list.query.is_empty()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
-            self.query.clear();
+            self.list.query.clear();
             ui.memory_mut(|m| m.surrender_focus(id));
         }
         let focused = ui.memory(|m| m.has_focus(id));
@@ -115,7 +90,7 @@ impl ProcessPage {
         let edit = Rect::from_min_max(rect.min + vec2(36.0, 0.0), rect.max - vec2(32.0, 0.0));
         ui.place(
             edit,
-            TextEdit::singleline(&mut self.query)
+            TextEdit::singleline(&mut self.list.query)
                 .id(id)
                 .frame(Frame::NONE.inner_margin(egui::Margin::symmetric(0, 9)))
                 .font(FontId::proportional(14.0))
@@ -124,7 +99,7 @@ impl ProcessPage {
                 .desired_width(edit.width())
                 .char_limit(128),
         );
-        if self.query.is_empty() {
+        if self.list.query.is_empty() {
             let hint = if rect.width() < 235.0 {
                 "名称或 PID"
             } else {
@@ -138,7 +113,7 @@ impl ProcessPage {
                 t.muted,
             );
         }
-        if self.query.is_empty() && !focused && rect.width() > 250.0 {
+        if self.list.query.is_empty() && !focused && rect.width() > 250.0 {
             ui.painter().text(
                 rect.right_center() - vec2(12.0, 0.0),
                 Align2::RIGHT_CENTER,
@@ -146,7 +121,7 @@ impl ProcessPage {
                 FontId::monospace(11.0),
                 t.muted,
             );
-        } else if !self.query.is_empty() {
+        } else if !self.list.query.is_empty() {
             let clear =
                 Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), vec2(28.0, 28.0));
             icon(ui.painter(), clear.center(), icons::X, 16.0, t.muted);
@@ -154,36 +129,13 @@ impl ProcessPage {
                 .on_hover_text("清空搜索")
                 .clicked()
             {
-                self.query.clear();
+                self.list.query.clear();
                 ui.memory_mut(|m| m.request_focus(id));
             }
         }
     }
 
-    fn filtered<'a>(&self, data: &'a [Process]) -> Vec<&'a Process> {
-        let query = self.query.trim().to_ascii_lowercase();
-        let mut rows: Vec<_> = data
-            .iter()
-            .filter(|p| {
-                query.is_empty()
-                    || p.name.to_ascii_lowercase().contains(&query)
-                    || p.pid.to_string().contains(&query)
-            })
-            .collect();
-        rows.sort_by(|a, b| {
-            let order = self.sort.compare(a, b);
-            if self.ascending {
-                order
-            } else {
-                order.reverse()
-            }
-        });
-        rows
-    }
-
-    fn table(&mut self, ui: &mut Ui, t: Theme) {
-        let data = preview::processes(t);
-        let rows = self.filtered(&data);
+    fn table(&mut self, ui: &mut Ui, t: Theme, live: &LiveView) {
         let height = (ui.available_height() - 2.0).max(192.0);
         let table = row(ui, height);
         let p = ui.painter();
@@ -200,15 +152,41 @@ impl ProcessPage {
         p.text(
             pos2(left + 78.0, top - 22.0),
             Align2::LEFT_CENTER,
-            format!("{} 个进程", rows.len()),
+            if self.list.query.trim().is_empty() {
+                format!("{} 个进程", self.list.visible.len())
+            } else {
+                format!(
+                    "{} / {} 个进程",
+                    self.list.visible.len(),
+                    self.list.data.len()
+                )
+            },
             FontId::proportional(13.0),
             t.muted,
         );
-        if let Some(selected) = rows.iter().find(|r| Some(r.pid) == self.selected) {
-            p.text(
-                pos2(table.right() - 18.0, top - 22.0),
+        let mut right = table.right() - 18.0;
+        if let Some(sample) = live.history.back() {
+            let time = p.text(
+                pos2(right, top - 22.0),
                 Align2::RIGHT_CENTER,
-                format!("已选中  {}", selected.name),
+                format!("采样于 {}", sample.local_time),
+                FontId::proportional(13.0),
+                t.muted,
+            );
+            right = time.left() - 20.0;
+        }
+        if table.width() >= 505.0
+            && let Some(key) = self.list.selected
+            && self
+                .list
+                .visible
+                .iter()
+                .any(|&i| self.list.data[i].key == key)
+        {
+            p.text(
+                pos2(right, top - 22.0),
+                Align2::RIGHT_CENTER,
+                format!("已选中 PID {}", key.pid),
                 FontId::proportional(13.0),
                 t.secondary,
             );
@@ -225,8 +203,8 @@ impl ProcessPage {
                 pos2(head.left() + start, head.top()),
                 pos2(head.left() + end, head.bottom()),
             );
-            let click = action(ui, cell, ("sort", column));
-            let active = column == self.sort;
+            let click = action(ui, cell, ("sort", column)).on_hover_text(column.tip());
+            let active = column == self.list.sort;
             let fg = if active {
                 t.accent
             } else if click.hovered() || click.has_focus() {
@@ -249,7 +227,7 @@ impl ProcessPage {
                 icon(
                     p,
                     label.right_center() + vec2(10.0, 0.0),
-                    if self.ascending {
+                    if self.list.ascending {
                         icons::ARROW_UP
                     } else {
                         icons::ARROW_DOWN
@@ -259,64 +237,69 @@ impl ProcessPage {
                 );
             }
             if click.clicked() {
-                self.ascending = if active {
-                    !self.ascending
-                } else {
-                    matches!(column, Column::Name | Column::Pid | Column::State)
-                };
-                self.sort = column;
+                self.list.sort_by(column);
+                self.reset_scroll = true;
                 ui.ctx().request_repaint();
             }
         }
         let body = Rect::from_min_max(head.left_bottom(), table.max - vec2(1.0, 6.0));
-        if rows.is_empty() {
-            icon(
-                p,
-                body.center() - vec2(0.0, 21.0),
-                icons::MAGNIFYING_GLASS,
-                30.0,
-                t.muted,
-            );
+        if self.list.visible.is_empty() {
+            let (glyph, message) = if let Some(error) = live.error {
+                (icons::WARNING_CIRCLE, error)
+            } else if live.history.is_empty() {
+                (icons::CLOCK, "正在读取本机进程…")
+            } else {
+                (icons::MAGNIFYING_GLASS, "没有匹配的进程")
+            };
+            icon(p, body.center() - vec2(0.0, 21.0), glyph, 30.0, t.muted);
             p.text(
                 body.center() + vec2(0.0, 16.0),
                 Align2::CENTER_CENTER,
-                "没有匹配的进程",
+                message,
                 FontId::proportional(15.0),
                 t.muted,
             );
             return;
         }
         let mut viewport = ui.new_child(egui::UiBuilder::new().max_rect(body));
-        egui::ScrollArea::vertical()
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt("process-rows")
-            .auto_shrink([false, false])
-            .show_rows(&mut viewport, 46.0, rows.len(), |ui, range| {
-                for i in range {
-                    let process = rows[i];
-                    let rect = row(ui, 46.0);
-                    let click = action(ui, rect, ("process", process.pid));
-                    if columns[0].2 < 220.0 {
-                        click.clone().on_hover_text(process.name);
-                    }
-                    if click.clicked() {
-                        self.selected = if self.selected == Some(process.pid) {
-                            None
-                        } else {
-                            Some(process.pid)
-                        };
-                    }
-                    let p = ui.painter();
-                    if self.selected == Some(process.pid) {
-                        p.rect_filled(rect, 0, t.accent.gamma_multiply(0.12));
-                    } else if click.hovered() || click.has_focus() {
-                        p.rect_filled(rect, 0, t.surface);
-                    }
-                    if i > 0 {
-                        p.hline(rect.x_range(), rect.top(), t.border());
-                    }
-                    draw_row(p, rect, process, &columns, t);
+            .auto_shrink([false, false]);
+        if std::mem::take(&mut self.reset_scroll) {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        scroll.show_rows(&mut viewport, 46.0, self.list.visible.len(), |ui, range| {
+            for i in range {
+                let process = &self.list.data[self.list.visible[i]];
+                let rect = row(ui, 46.0);
+                let click = action(ui, rect, ("process", process.key));
+                if click.clicked() {
+                    self.list.selected = if self.list.selected == Some(process.key) {
+                        None
+                    } else {
+                        Some(process.key)
+                    };
+                    ui.ctx().request_repaint();
                 }
-            });
+                let p = ui.painter();
+                if self.list.selected == Some(process.key) {
+                    p.rect_filled(rect, 0, t.accent.gamma_multiply(0.12));
+                } else if click.hovered() || click.has_focus() {
+                    p.rect_filled(rect, 0, t.surface);
+                }
+                if i > 0 {
+                    p.hline(rect.x_range(), rect.top(), t.border());
+                }
+                draw_row(p, rect, process, &columns, t);
+                if click.hovered() {
+                    let mut tip = format!("{}  ·  PID {}", process.name, process.key.pid);
+                    if process.cpu_percent.is_none() || process.memory_bytes.is_none() {
+                        tip.push_str("\n刚启动或权限受限时，暂不可用的指标显示为 —");
+                    }
+                    click.on_hover_text(tip);
+                }
+            }
+        });
     }
 }
 
@@ -327,9 +310,9 @@ fn columns(width: f32) -> Vec<(Column, f32, f32)> {
     if width >= 555.0 {
         fields.push((State, 90.0));
     }
-    fields.extend([(Cpu, 70.0), (Memory, 91.0)]);
+    fields.extend([(Cpu, 70.0), (Memory, 102.0)]);
     if width >= 755.0 {
-        fields.extend([(Disk, 100.0), (Network, 104.0)]);
+        fields.extend([(Read, 101.0), (Write, 108.0)]);
     }
     let base: f32 = fields.iter().map(|(_, w)| w).sum();
     let mut start = (width - base).min(width * 0.36);
@@ -354,16 +337,17 @@ fn draw_row(
         let center = pos2(rect.left() + (start + end) * 0.5, rect.center().y);
         let value = match field {
             Column::Name => {
+                let (glyph, color) = process_icon(&proc.name, t);
                 let logo = rect.left_center() + vec2(30.0, 0.0);
                 p.rect_filled(
                     Rect::from_center_size(logo, vec2(27.0, 27.0)),
                     7,
-                    proc.color.gamma_multiply(0.13),
+                    color.gamma_multiply(0.13),
                 );
-                icon(p, logo, proc.glyph, 19.0, proc.color);
+                icon(p, logo, glyph, 19.0, color);
                 let font = FontId::proportional(14.0);
                 let mut job =
-                    egui::text::LayoutJob::simple_singleline(proc.name.into(), font, t.fg);
+                    egui::text::LayoutJob::simple_singleline(proc.name.clone(), font, t.fg);
                 job.wrap = egui::text::TextWrapping::truncate_at_width((end - 63.0).max(1.0));
                 let text = p.layout_job(job);
                 let at = logo + vec2(23.0, -text.size().y * 0.5);
@@ -371,10 +355,12 @@ fn draw_row(
                 continue;
             }
             Column::State => {
-                let (label, color) = if proc.paused {
-                    ("已挂起", t.amber)
-                } else {
-                    ("运行中", t.green)
+                let (label, color) = match proc.state {
+                    ProcessState::Running => ("运行中", t.green),
+                    ProcessState::Sleeping => ("休眠中", t.blue),
+                    ProcessState::Suspended => ("已挂起", t.amber),
+                    ProcessState::Stopped => ("已停止", t.muted),
+                    ProcessState::Unknown => ("未知", t.muted),
                 };
                 p.circle_filled(center - vec2(24.0, 0.0), 3.0, color);
                 p.text(
@@ -386,11 +372,30 @@ fn draw_row(
                 );
                 continue;
             }
-            Column::Pid => proc.pid.to_string(),
-            Column::Cpu => format!("{:.1}%", proc.cpu),
-            Column::Memory => format!("{} MB", proc.memory),
-            Column::Disk => format!("{:.1} MB/s", proc.disk),
-            Column::Network => format!("{:.1} Mbps", proc.network),
+            Column::Pid => proc.key.pid.to_string(),
+            Column::Cpu => proc.cpu_percent.map_or_else(
+                || "—".into(),
+                |v| {
+                    if v > 0.0 && v < 0.1 {
+                        "<0.1%".into()
+                    } else {
+                        format!("{v:.1}%")
+                    }
+                },
+            ),
+            Column::Memory => proc.memory_bytes.map_or_else(
+                || "—".into(),
+                |bytes| {
+                    let mib = bytes as f64 / 1_048_576.0;
+                    if mib >= 1024.0 {
+                        format!("{:.2} GiB", mib / 1024.0)
+                    } else {
+                        format!("{mib:.1} MiB")
+                    }
+                },
+            ),
+            Column::Read => format_rate(proc.read_bytes_sec),
+            Column::Write => format_rate(proc.write_bytes_sec),
         };
         let foreground = if field == Column::Pid {
             t.muted
@@ -404,5 +409,35 @@ fn draw_row(
             FontId::proportional(14.0),
             foreground,
         );
+    }
+}
+
+fn format_rate(rate: Option<f32>) -> String {
+    match rate {
+        Some(n) if n >= 1e9 => format!("{:.1} GB/s", n / 1e9),
+        Some(n) if n >= 1e6 => format!("{:.1} MB/s", n / 1e6),
+        Some(n) if n >= 1e3 => format!("{:.1} KB/s", n / 1e3),
+        Some(n) => format!("{n:.0} B/s"),
+        None => "—".into(),
+    }
+}
+
+fn process_icon(name: &str, t: Theme) -> (&'static str, egui::Color32) {
+    match name.to_ascii_lowercase().as_str() {
+        "rustpulse.exe" | "rustpulse" => (icons::PULSE, t.accent),
+        "chrome.exe" => (icons::GOOGLE_CHROME_LOGO, t.amber),
+        "msedge.exe" | "msedgewebview2.exe" | "firefox.exe" => (icons::GLOBE, t.blue),
+        "code.exe" | "codex.exe" | "rustc.exe" | "cargo.exe" => (icons::CODE, t.purple),
+        "wechat.exe" | "weixin.exe" => (icons::WECHAT_LOGO, t.green),
+        "explorer.exe" => (icons::FOLDER_OPEN, t.amber),
+        "windowsterminal.exe" | "cmd.exe" | "pwsh.exe" | "powershell.exe" | "conhost.exe" => {
+            (icons::TERMINAL_WINDOW, t.green)
+        }
+        "onedrive.exe" => (icons::CLOUD, t.blue),
+        "system" | "dwm.exe" | "winlogon.exe" | "csrss.exe" => (icons::WINDOWS_LOGO, t.blue),
+        "svchost.exe" | "services.exe" | "runtimebroker.exe" => (icons::GEAR_SIX, t.secondary),
+        "msmpeng.exe" | "securityhealthservice.exe" => (icons::SHIELD_CHECK, t.green),
+        "notepad.exe" => (icons::NOTEPAD, t.purple),
+        _ => (icons::APP_WINDOW, t.blue),
     }
 }

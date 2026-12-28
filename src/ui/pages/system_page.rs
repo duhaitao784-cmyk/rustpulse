@@ -1,6 +1,6 @@
 use super::Page;
 use crate::ui::{
-    components::{header, icon, panel, row},
+    components::{icon, panel, preview_header, row},
     preview, pulse,
     theme::{Theme, strong},
 };
@@ -8,7 +8,7 @@ use egui::{Align2, FontId, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 
 pub fn system_page(ui: &mut Ui, t: Theme) {
-    header(ui, Page::System.title(), t);
+    preview_header(ui, Page::System.title(), t);
     ui.add_space(20.0);
     let banner = row(ui, 142.0);
     let p = ui.painter();

@@ -1,6 +1,7 @@
 use super::Page;
 use crate::ui::{
-    components::{Resource, action, chart, header, metric_cards, panel, row},
+    LiveView,
+    components::{Resource, action, chart, metric_cards, panel, row},
     theme::{Theme, strong},
 };
 use egui::{Align2, FontId, Rect, Stroke, Ui, pos2, vec2};
@@ -24,10 +25,19 @@ impl PerformancePage {
         self.selected = selected;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, t: Theme) {
-        header(ui, Page::Performance.title(), t);
+    pub fn show(&mut self, ui: &mut Ui, t: Theme, live: &mut LiveView) {
+        let top = live.header(ui, Page::Performance.title(), t);
+        if let Some(latest) = live.history.back() {
+            ui.painter().text(
+                top.right_center(),
+                Align2::RIGHT_CENTER,
+                format!("采样于 {}", latest.local_time),
+                FontId::proportional(13.0),
+                t.muted,
+            );
+        }
         ui.add_space(20.0);
-        if let Some(selected) = metric_cards(ui, t, Some(self.selected)) {
+        if let Some(selected) = metric_cards(ui, t, live, Some(self.selected)) {
             self.select(selected);
             ui.ctx().request_repaint();
         }
@@ -79,16 +89,19 @@ impl PerformancePage {
                 ui.ctx().request_repaint();
             }
         }
-        let plot = Rect::from_min_max(card.min + vec2(68.0, 78.0), card.max - vec2(30.0, 114.0));
-        let samples = &resource.samples()[60 - self.seconds..];
+        let margin = if resource.unit() == "%" { 68.0 } else { 96.0 };
+        let plot = Rect::from_min_max(card.min + vec2(margin, 78.0), card.max - vec2(30.0, 114.0));
+        let samples = resource.series(live, self.seconds as f32);
+        let peak = samples.iter().map(|p| p.1).reduce(f32::max);
+        let ceiling = resource.ceiling(peak.unwrap_or(0.0));
         for n in 0..=4 {
             let y = plot.bottom() - plot.height() * n as f32 / 4.0;
-            let value = resource.value(resource.ceiling() / 4 * n);
+            let value = ceiling * n as f32 / 4.0;
             p.hline(plot.x_range(), y, t.border());
             let label = if resource.unit() == "%" {
                 format!("{value}%")
             } else {
-                format!("{value} {}", resource.unit())
+                format!("{value:.1} {}", resource.unit())
             };
             p.text(
                 pos2(plot.left() - 12.0, y),
@@ -103,7 +116,7 @@ impl PerformancePage {
             let x = plot.left() + plot.width() * n as f32 / divisions as f32;
             let seconds = self.seconds - n * self.seconds / divisions;
             let label = if n == divisions {
-                "现在".to_owned()
+                if live.paused { "暂停时" } else { "现在" }.to_owned()
             } else {
                 format!("{seconds} 秒前")
             };
@@ -116,29 +129,44 @@ impl PerformancePage {
                 t.muted,
             );
         }
-        chart(p, plot, samples, 0.0, resource.ceiling() as f32, color);
+        chart(p, plot, &samples, self.seconds as f32, 0.0..=ceiling, color);
+        if samples.is_empty() {
+            let message = live.error.unwrap_or(if live.history.len() < 2 {
+                "正在采集本机数据…"
+            } else {
+                "暂时无法获取这项指标"
+            });
+            p.text(
+                plot.center(),
+                Align2::CENTER_CENTER,
+                message,
+                FontId::proportional(14.0),
+                t.secondary,
+            );
+        }
         let response = ui.interact(plot, ui.make_persistent_id("plot"), egui::Sense::hover());
         if let Some(pos) = response.hover_pos() {
-            let index = (((pos.x - plot.left()) / plot.width()).clamp(0.0, 1.0)
-                * (samples.len() - 1) as f32)
-                .round() as usize;
-            let x = plot.left() + plot.width() * index as f32 / (samples.len() - 1) as f32;
-            let y =
-                plot.bottom() - plot.height() * samples[index] as f32 / resource.ceiling() as f32;
-            p.vline(x, plot.y_range(), Stroke::new(1.0, color));
-            p.circle_filled(pos2(x, y), 4.5, color);
-            response.on_hover_text_at_pointer(format!(
-                "{} 秒前   {} {}",
-                samples.len() - 1 - index,
-                resource.value(samples[index]),
-                resource.unit()
-            ));
+            let age = (plot.right() - pos.x) / plot.width() * self.seconds as f32;
+            if let Some(&(seconds, value)) = samples
+                .iter()
+                .min_by(|a, b| (a.0 - age).abs().total_cmp(&(b.0 - age).abs()))
+                .filter(|point| (point.0 - age).abs() <= 0.8)
+            {
+                let x = plot.right() - plot.width() * seconds / self.seconds as f32;
+                let y = plot.bottom() - plot.height() * value / ceiling;
+                p.vline(x, plot.y_range(), Stroke::new(1.0, color));
+                p.circle_filled(pos2(x, y), 4.5, color);
+                response.on_hover_text_at_pointer(format!(
+                    "{seconds:.0} 秒前   {} {}",
+                    resource.format(Some(value)),
+                    resource.unit()
+                ));
+            }
         }
 
-        let average =
-            samples.iter().map(|&v| resource.value(v)).sum::<f32>() / samples.len() as f32;
-        let peak = resource.value(*samples.iter().max().unwrap());
-        let current = resource.value(*samples.last().unwrap());
+        let average = (!samples.is_empty())
+            .then(|| samples.iter().map(|p| p.1).sum::<f32>() / samples.len() as f32);
+        let current = resource.current(live);
         p.hline(card.x_range(), card.bottom() - 76.0, t.border());
         for (i, (label, value)) in [("当前", current), ("平均", average), ("峰值", peak)]
             .into_iter()
@@ -155,7 +183,7 @@ impl PerformancePage {
             p.text(
                 pos2(x, card.bottom() - 28.0),
                 Align2::CENTER_CENTER,
-                format!("{value:.1} {}", resource.unit()),
+                format!("{} {}", resource.format(value), resource.unit()),
                 strong(17.0),
                 if i == 0 { color } else { t.fg },
             );

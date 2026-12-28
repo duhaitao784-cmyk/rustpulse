@@ -30,16 +30,21 @@ pub fn action(ui: &Ui, rect: Rect, id: impl egui::AsIdSalt) -> Response {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-pub fn header(ui: &mut Ui, title: &str, theme: Theme) -> Rect {
+pub fn page_title(ui: &mut Ui, title: &str, theme: Theme) -> (Rect, Rect) {
     let rect = row(ui, 42.0);
-    let p = ui.painter();
-    let title_rect = p.text(
+    let title_rect = ui.painter().text(
         rect.left_center(),
         Align2::LEFT_CENTER,
         title,
         strong(25.0),
         theme.fg,
     );
+    (rect, title_rect)
+}
+
+pub fn preview_header(ui: &mut Ui, title: &str, theme: Theme) {
+    let (rect, title_rect) = page_title(ui, title, theme);
+    let p = ui.painter();
     let badge = Rect::from_center_size(
         pos2(title_rect.right() + 53.0, rect.center().y + 1.0),
         vec2(82.0, 25.0),
@@ -61,5 +66,4 @@ pub fn header(ui: &mut Ui, title: &str, theme: Theme) -> Rect {
     );
     ui.interact(badge, ui.make_persistent_id("sample"), Sense::hover())
         .on_hover_text("页面展示静态示例，尚未采集此电脑的数据。");
-    rect
 }
