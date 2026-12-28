@@ -2,17 +2,23 @@
 
 RustPulse 是一个面向 Windows 的轻量级任务管理器项目，计划提供进程管理、实时性能监控和系统信息查看功能。
 
-当前版本用于验证开发环境。运行后会在终端打印版本号并退出。下一步将使用 `eframe` 和 `egui` 创建第一个桌面窗口。
+目前已用 `eframe` 和 `egui` 实现第一个原生桌面窗口。底部显示 RustPulse 自身的进程 ID 和版本号。点击「关于」可查看目标架构和界面框架，按 `Esc` 可返回主窗口。欢迎页的波纹是静态装饰，尚未接入系统性能采样。
 
 ## 本地运行
 
-开发环境需要支持 Rust 2024 的稳定版 Rust 工具链、MSVC C++ 构建工具和 Windows SDK。准备好后，在项目根目录运行以下命令。
+在 Windows 上安装 Rust 稳定版（本地验证使用 Rust 1.100.1）、MSVC C++ 构建工具和 Windows SDK。首次构建需要下载依赖。在项目根目录运行以下命令。
 
 ```powershell
-cargo run
+cargo run --locked
 ```
 
-终端会显示 `RustPulse v<版本号>`。版本号取自 [Cargo.toml](Cargo.toml)，程序入口是 [src/main.rs](src/main.rs)。
+窗口默认居中打开，初始大小为 1200 × 800 逻辑像素，最小为 520 × 360。中文显示依赖系统中可用的中文字体。关闭窗口即可退出程序。
+
+## 代码入口
+
+- [src/main.rs](src/main.rs) 负责加载内嵌图标、配置原生窗口并启动 `eframe`。
+- [src/app.rs](src/app.rs) 实现 `eframe::App`，管理窗口内的状态和图标纹理。
+- [src/ui/](src/ui/) 使用 `egui` 绘制欢迎页、状态栏和关于弹窗。
 
 ## 开发检查
 
@@ -22,7 +28,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-使用 `cargo build --release` 构建发布版，默认输出为 `target\release\rustpulse.exe`。
+使用 `cargo build --release --locked` 构建发布版。双击 `target\release\rustpulse.exe` 即可打开窗口，发布版不会额外弹出控制台。
 
 ## 提交与版本
 
