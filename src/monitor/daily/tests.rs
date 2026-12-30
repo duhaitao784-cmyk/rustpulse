@@ -332,6 +332,8 @@ fn optional_summary_survives_restart_without_counting_offline_time_or_overwritin
     let slot = Mutex::new(Slot::default());
     let mut tracker = Tracker::new();
     tracker.store = Store::new(Some(dir.clone()));
+    assert!(tracker.store.load().is_none());
+    assert!(tracker.store.error.is_none());
     let snap = |ms, cpu| frame(t, ms, vec![process("测试.exe", 5, cpu, 2048)]);
     tracker.observe(&Ok(snap(0, 100)), &slot);
     tracker.observe(&Ok(snap(1000, 400)), &slot);
@@ -368,4 +370,28 @@ fn optional_summary_survives_restart_without_counting_offline_time_or_overwritin
     fs::remove_file(path).unwrap();
     fs::remove_file(dir.join("daily-v1.lock")).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn blocked_data_directory_keeps_the_report_in_memory_and_preserves_the_obstruction() {
+    // 用同名文件模拟无法创建 data 目录，测试不依赖当前用户的写权限。
+    let path = std::env::temp_dir().join(format!(
+        "rustpulse-blocked-{}-{}",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap()
+    ));
+    fs::write(&path, "保留原文件").unwrap();
+    let mut tracker = Tracker::new();
+    tracker.store = Store::new(Some(path.clone()));
+    assert!(tracker.store.load().is_none());
+    let t = Instant::now();
+    let slot = Mutex::new(Slot::default());
+    tracker.observe(&Ok(frame(t, 0, vec![])), &slot);
+    slot.lock().unwrap().save = Some(true);
+    tracker.observe(&Ok(frame(t, 1000, vec![])), &slot);
+    let report = slot.into_inner().unwrap().report.unwrap();
+    assert!(!report.saving && report.storage_error.is_some());
+    assert_eq!(report.data.today.covered_us, 1_000_000);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "保留原文件");
+    fs::remove_file(path).unwrap();
 }

@@ -104,9 +104,10 @@ fn pid_search_and_local_storage_confirmation_work_even_in_the_smallest_window() 
             w.click("峰值");
             assert!(w.visible("400.0 MiB").is_some());
         }
-        w.click("本机保存");
+        w.click("保存日报");
         w.draw(vec![]);
         assert!(w.visible("开启保存").is_some());
+        assert!(w.visible(r"data\daily-v1.json").is_some());
         w.click("取消");
         assert!(!w.app.daily.modal_open());
         assert!(!w.app.daily.report.saving);
@@ -114,9 +115,10 @@ fn pid_search_and_local_storage_confirmation_work_even_in_the_smallest_window() 
         enabled.saving = true;
         w.app.daily.update(enabled);
         w.draw(vec![]);
-        w.click("已保存到本机");
+        w.click("已开启保存");
         w.draw(vec![]);
         assert!(w.visible("关闭并清除").is_some());
+        assert!(w.visible(r"data\daily-v1.json").is_some());
         w.key(Key::Escape, Modifiers::NONE);
         assert!(w.app.daily.report.saving);
     }

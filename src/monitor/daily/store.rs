@@ -9,7 +9,7 @@ use std::{
 const LIMIT_BYTES: u64 = 16 * 1024 * 1024;
 const LOCKED: &str = "日报文件正由其他窗口使用，当前窗口只在内存统计";
 const INVALID: &str = "无法读取已有日报，已保留原文件并改用内存统计";
-const FAILED: &str = "日报保存失败，请检查本机目录权限和磁盘空间";
+const FAILED: &str = "日报保存失败，请检查程序旁的 data 目录权限和磁盘空间";
 
 pub(super) struct Store {
     file: Option<PathBuf>,
@@ -32,8 +32,13 @@ impl Store {
 
     pub fn load(&mut self) -> Option<Summary> {
         let path = self.file.as_deref()?;
-        if matches!(path.try_exists(), Ok(false)) {
-            return None;
+        match path.try_exists() {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(_) => {
+                self.error = Some(INVALID);
+                return None;
+            }
         }
         let guard = match lock(path) {
             Ok(guard) => guard,
@@ -66,7 +71,7 @@ impl Store {
                 match fs::remove_file(path) {
                     Ok(()) => {}
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(_) => return Err("未能清除本机日报，请检查文件权限"),
+                    Err(_) => return Err("未能清除日报，请检查文件权限"),
                 }
                 self.guard = None;
             }
@@ -76,7 +81,7 @@ impl Store {
             let guard = lock(path)?;
             // 其他窗口可能在本窗口启动后创建了日报，不允许用不完整的内存数据覆盖。
             if path.try_exists().map_err(|_| FAILED)? {
-                return Err("已有本机日报，重启 RustPulse 后可重新读取");
+                return Err("已有日报文件，重启 RustPulse 后可重新读取");
             }
             Some(guard)
         } else {

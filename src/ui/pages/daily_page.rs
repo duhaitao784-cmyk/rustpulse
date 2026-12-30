@@ -231,15 +231,15 @@ impl DailyPage {
         }
         let saved = self.report.saving;
         let (glyph, label, color) = if saved {
-            (icons::CHECK_CIRCLE, "已保存到本机", t.green)
+            (icons::CHECK_CIRCLE, "已开启保存", t.green)
         } else {
-            (icons::FLOPPY_DISK, "本机保存", t.secondary)
+            (icons::FLOPPY_DISK, "保存日报", t.secondary)
         };
         if header_button(ui, t, line, "daily-storage", glyph, label, Some(color))
             .on_hover_text(if saved {
-                "管理保存在本机的今日和昨日汇总"
+                "管理程序目录下的日报，关闭保存可清除日报文件。"
             } else {
-                "默认仅在内存统计。开启后重启应用也能接着累计。"
+                "默认仅在内存统计。开启后保存到程序旁的 data 文件夹，重启后继续累计。"
             })
             .clicked()
         {

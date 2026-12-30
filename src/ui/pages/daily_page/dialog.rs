@@ -73,14 +73,14 @@ impl DailyPage {
             let active = self.report.saving;
             let (heading, note, label) = if active {
                 (
-                    "关闭本机保存？",
-                    "关闭后会删除本机的日报汇总文件。当前窗口仍会在内存中继续统计，退出后不再保留。提醒设置不受影响。",
+                    "关闭日报自动保存？",
+                    "关闭后会删除程序目录下的日报文件。当前窗口仍会在内存中继续统计，退出后不再保留。提醒设置不受影响。",
                     "关闭并清除",
                 )
             } else {
                 (
-                    "在本机保留日报？",
-                    "开启后，将今天和昨天的进程名、PID、启动时间和资源汇总写入本机。每分钟和正常退出时更新，重启后继续累计。不会保存逐秒采样或上传数据。",
+                    "开启日报自动保存？",
+                    "日报保存在程序目录下，包含今天和昨天的进程名、PID、启动时间和资源汇总。每分钟和正常退出时更新，重启后继续累计。不会保存逐秒采样或上传数据。",
                     "开启保存",
                 )
             };
@@ -90,7 +90,7 @@ impl DailyPage {
                 ui.label(egui::RichText::new(heading).font(serif(20.0)).color(t.fg));
                 ui.label(egui::RichText::new(note).size(14.0).color(t.secondary));
                 ui.label(
-                    egui::RichText::new(r"%LOCALAPPDATA%\RustPulse\daily-v1.json")
+                    egui::RichText::new(r"data\daily-v1.json")
                         .monospace()
                         .size(12.0)
                         .color(t.muted),

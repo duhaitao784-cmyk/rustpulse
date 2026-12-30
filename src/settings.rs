@@ -6,16 +6,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// 从快捷方式启动时，工作目录可能与程序所在目录不同。只在保存时创建 data。
 pub(crate) fn directory() -> io::Result<PathBuf> {
-    #[cfg(windows)]
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    #[cfg(not(windows))]
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
-    base.filter(|p| p.is_absolute())
-        .map(|p| p.join("RustPulse"))
-        .ok_or_else(|| io::Error::other("无法找到本机设置目录"))
+    std::env::current_exe()?
+        .parent()
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("data"))
+        .ok_or_else(|| io::Error::other("无法确定程序所在目录"))
 }
 
 pub fn load() -> io::Result<Rules> {
@@ -89,12 +86,19 @@ pub(crate) fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 #[test]
+fn data_directory_is_beside_the_running_executable() {
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(directory().unwrap(), exe.with_file_name("data"));
+}
+
+#[test]
 fn saved_rules_round_trip_replace_and_reject_invalid_or_partial_values() {
-    let file = std::env::temp_dir().join(format!(
-        "rustpulse-test-{}-{}.ini",
+    let dir = std::env::temp_dir().join(format!(
+        "rustpulse 测试-{}-{}",
         std::process::id(),
         chrono::Utc::now().timestamp_micros()
     ));
+    let file = dir.join("alerts.ini");
     let rules = Rules {
         cpu_enabled: false,
         memory_mib: 2456,
@@ -102,11 +106,13 @@ fn saved_rules_round_trip_replace_and_reject_invalid_or_partial_values() {
         ..Rules::default()
     };
     assert_eq!(read(&file).unwrap(), Rules::default());
+    assert!(!dir.exists());
     store(&file, Rules::default()).unwrap();
     store(&file, rules).unwrap();
     assert_eq!(read(&file).unwrap(), rules);
     let saved = fs::read_to_string(&file).unwrap();
     fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
     assert!(parse("memory_enabled=true").is_none());
     assert!(parse(&saved.replace("seconds=60", "seconds=0")).is_none());
     assert!(parse(&saved.replace("cpu_percent=50", "cpu_percent=101")).is_none());

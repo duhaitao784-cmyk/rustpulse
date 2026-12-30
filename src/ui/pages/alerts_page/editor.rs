@@ -40,7 +40,7 @@ impl AlertsPage {
             );
             let restore =
                 Rect::from_center_size(head.right_center() - vec2(43.0, 0.0), vec2(86.0, 28.0));
-            if button(ui, t, restore, "恢复默认", false) {
+            if button(ui, t, restore, "恢复默认", false).clicked() {
                 *editor = Editor::new(Rules::default());
                 ctx.request_repaint();
             }
@@ -73,7 +73,7 @@ impl AlertsPage {
             let footer = row(ui, 36.0);
             let right = footer.right_center();
             let cancel = Rect::from_center_size(right - vec2(287.0, 0.0), vec2(76.0, 36.0));
-            if button(ui, t, cancel, "取消", false) {
+            if button(ui, t, cancel, "取消", false).clicked() {
                 return Some(None);
             }
             let session = Rect::from_center_size(right - vec2(185.0, 0.0), vec2(108.0, 36.0));
@@ -81,8 +81,10 @@ impl AlertsPage {
             let (once, remember) = ui
                 .add_enabled_ui(settings.is_ok(), |ui| {
                     (
-                        button(ui, t, session, "仅本次应用", false),
-                        button(ui, t, save, "保存并应用", true),
+                        button(ui, t, session, "仅本次应用", false).clicked(),
+                        button(ui, t, save, "保存并应用", true)
+                            .on_hover_text(r"保存到程序目录下的 data\alerts.ini，重启后继续使用。")
+                            .clicked(),
                     )
                 })
                 .inner;
@@ -322,7 +324,7 @@ fn switch(ui: &Ui, t: Theme, center: egui::Pos2, title: &str, on: &mut bool) {
     }
 }
 
-fn button(ui: &Ui, t: Theme, rect: Rect, label: &str, primary: bool) -> bool {
+fn button(ui: &Ui, t: Theme, rect: Rect, label: &str, primary: bool) -> egui::Response {
     let click = action(ui, rect, ("rules-button", label));
     let bg = if primary {
         t.accent
@@ -339,5 +341,5 @@ fn button(ui: &Ui, t: Theme, rect: Rect, label: &str, primary: bool) -> bool {
         strong(14.0),
         if primary { t.bg } else { t.fg },
     );
-    click.clicked()
+    click
 }

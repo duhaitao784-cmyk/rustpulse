@@ -251,7 +251,7 @@ impl eframe::App for RustPulse {
         }
         if let Some((rules, save)) = self.alerts.settings(ui.ctx(), theme) {
             self.alerts.issue = (save && crate::settings::save(rules).is_err())
-                .then_some("设置保存失败，新规则仅在本次运行中生效");
+                .then_some("无法写入程序旁的 data 目录，新规则仅本次生效");
             self.alerts.report.rules = rules;
             if let Some(monitor) = &self.monitor {
                 monitor.configure_alerts(rules);
