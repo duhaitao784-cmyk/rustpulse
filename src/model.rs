@@ -1,3 +1,4 @@
+pub mod history;
 pub mod network;
 pub mod system;
 
@@ -79,6 +80,7 @@ pub struct Sample {
     pub at: Instant,
     pub local_time: String,
     pub metrics: Metrics,
+    pub rankings: history::Rankings,
 }
 
 #[derive(Debug)]

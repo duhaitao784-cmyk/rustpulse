@@ -110,7 +110,7 @@ pub(super) fn details(
             "最后一次采样".into()
         } else if live.paused {
             "已暂停刷新".into()
-        } else if let Some(sample) = live.history.back() {
+        } else if let Some(sample) = live.latest() {
             format!("采样于 {}", sample.local_time)
         } else {
             "暂无新数据".into()

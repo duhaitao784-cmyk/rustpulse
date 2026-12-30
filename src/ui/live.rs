@@ -3,12 +3,15 @@ use super::{
     theme::Theme,
 };
 use crate::{
-    model::{Metrics, Sample},
+    model::{Metrics, Sample, history},
     monitor::INTERVAL,
 };
 use egui::{Align2, FontId, Rect, Ui, vec2};
 use egui_phosphor::regular as icons;
-use std::{collections::VecDeque, time::Duration};
+use std::{collections::VecDeque, time::Instant};
+
+/// 相邻读数超过这个间隔时断开曲线，也不将中间的空档吸附到任一端。
+pub(super) const MAX_GAP_SECONDS: f32 = 1.8;
 
 #[derive(Default)]
 pub struct LiveView {
@@ -20,29 +23,43 @@ pub struct LiveView {
 impl LiveView {
     pub fn push(&mut self, sample: Sample) {
         self.error = None;
-        while self
-            .history
-            .front()
-            .is_some_and(|old| sample.at.duration_since(old.at) > Duration::from_secs(60))
-        {
-            self.history.pop_front();
+        history::record(&mut self.history, sample);
+    }
+
+    pub fn latest(&self) -> Option<&Sample> {
+        if self.error.is_some() {
+            None
+        } else {
+            self.history.back()
         }
-        self.history.push_back(sample);
+    }
+
+    pub fn age(&self, at: Instant) -> f32 {
+        self.history
+            .back()
+            .map_or(0.0, |s| s.at.saturating_duration_since(at).as_secs_f32())
     }
 
     /// 曲线与悬停提示共用同一时间原点，缺失读数不按零计算。
     pub fn window(&self, seconds: f32) -> impl Iterator<Item = (f32, &Sample)> {
-        let last = self.history.back();
-        self.history.iter().filter_map(move |sample| {
-            let age = last?.at.duration_since(sample.at).as_secs_f32();
-            (age <= seconds).then_some((age, sample))
-        })
+        let start = self.history.partition_point(|s| self.age(s.at) > seconds);
+        self.history.range(start..).map(|s| (self.age(s.at), s))
     }
 
     pub fn series(&self, seconds: f32, value: impl Fn(&Metrics) -> Option<f32>) -> Vec<(f32, f32)> {
         self.window(seconds)
             .filter_map(|(age, sample)| Some((age, value(&sample.metrics)?)))
             .collect()
+    }
+
+    /// 历史按时间升序排列，拖动时只需比较指针前后两个采样点。
+    pub fn nearest(&self, seconds: f32, target: f32) -> Option<(f32, &Sample)> {
+        let i = self.history.partition_point(|s| self.age(s.at) > target);
+        (i.saturating_sub(1)..=i)
+            .filter_map(|j| self.history.get(j))
+            .map(|s| (self.age(s.at), s))
+            .filter(|(age, _)| *age <= seconds && (*age - target).abs() <= MAX_GAP_SECONDS / 2.0)
+            .min_by(|a, b| (a.0 - target).abs().total_cmp(&(b.0 - target).abs()))
     }
 
     pub fn header(&mut self, ui: &mut Ui, title: &str, theme: Theme) -> Rect {

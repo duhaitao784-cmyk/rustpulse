@@ -1,6 +1,7 @@
 mod cpu;
 mod memory;
 mod plot;
+mod review;
 mod transfer;
 
 use super::Page;
@@ -11,11 +12,14 @@ use crate::ui::{
 };
 use egui::{Align2, FontId, Rect, Ui, pos2, vec2};
 use plot::{Plot, Series};
+use review::Review;
+use std::time::Instant;
 
 pub struct PerformancePage {
     selected: Resource,
     seconds: usize,
     processor: Option<usize>,
+    review: Option<Review>,
 }
 
 impl Default for PerformancePage {
@@ -24,6 +28,7 @@ impl Default for PerformancePage {
             selected: Resource::Cpu,
             seconds: 60,
             processor: None,
+            review: None,
         }
     }
 }
@@ -32,18 +37,30 @@ impl PerformancePage {
     pub fn select(&mut self, selected: Resource) {
         self.selected = selected;
         self.processor = None;
+        self.review = None;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, t: Theme, live: &mut LiveView) {
+    pub fn reviewing(&self) -> bool {
+        self.review.is_some()
+    }
+
+    fn open_review(&mut self, ui: &Ui, at: Instant) {
+        self.review = Some(Review::new(at, self.selected, self.processor));
+        ui.ctx().request_repaint();
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, t: Theme, live: &mut LiveView, shortcuts: bool) {
+        if let Some(review) = &mut self.review {
+            if review.show(ui, t, live, shortcuts) {
+                self.review = None;
+                live.paused = false;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         let top = live.header(ui, Page::Performance.title(), t);
-        if let Some(latest) = live.history.back() {
-            ui.painter().text(
-                top.right_center(),
-                Align2::RIGHT_CENTER,
-                format!("采样于 {}", latest.local_time),
-                FontId::proportional(13.0),
-                t.muted,
-            );
+        if let Some(at) = review::entry(ui, t, top, live) {
+            self.open_review(ui, at);
         }
         ui.add_space(20.0);
         if let Some(selected) = metric_cards(ui, t, live, Some(self.selected)) {
@@ -65,7 +82,9 @@ impl PerformancePage {
             };
             let card = row(ui, height.max(min_height));
             self.header(ui, t, card, title);
-            transfer::show(ui, t, card, self.selected, live, self.seconds);
+            if let Some(at) = transfer::show(ui, t, card, self.selected, live, self.seconds) {
+                self.open_review(ui, at);
+            }
             return;
         }
 
@@ -81,7 +100,7 @@ impl PerformancePage {
             ui.add_space(16.0);
             (main, row(ui, 500.0))
         };
-        let latest = live.history.back().map(|sample| &sample.metrics);
+        let latest = live.latest().map(|sample| &sample.metrics);
         let (title, subtitle) = if self.selected == Resource::Cpu {
             let count = latest.map_or(0, |m| m.logical_cpus.len());
             self.processor = self.processor.filter(|&i| i < count);
@@ -109,7 +128,9 @@ impl PerformancePage {
         } else {
             memory::show(ui, t, details, latest.and_then(|m| m.memory));
         }
-        self.usage(ui, t, main, live, &title, subtitle);
+        if let Some(at) = self.usage(ui, t, main, live, &title, subtitle) {
+            self.open_review(ui, at);
+        }
     }
 
     fn header(&mut self, ui: &Ui, t: Theme, card: Rect, label: &str) {
@@ -123,9 +144,17 @@ impl PerformancePage {
             t.fg,
         );
         let color = self.selected.color(t);
-        for (i, duration) in [15, 30, 60].into_iter().enumerate() {
-            let center = card.right_top() + vec2(-156.0 + 55.0 * i as f32, 32.0);
-            let rect = Rect::from_center_size(center, vec2(52.0, 28.0));
+        let mut right = card.right() - 18.0;
+        for (duration, label) in [
+            (crate::model::history::WINDOW.as_secs() as usize, "10 分钟"),
+            (60, "60 秒"),
+            (30, "30 秒"),
+            (15, "15 秒"),
+        ] {
+            let width = if duration > 60 { 68.0 } else { 52.0 };
+            let center = pos2(right - width / 2.0, card.top() + 32.0);
+            let rect = Rect::from_center_size(center, vec2(width, 28.0));
+            right -= width + 3.0;
             let response = action(ui, rect, ("duration", duration));
             let selected = self.seconds == duration;
             if selected || response.hovered() || response.has_focus() {
@@ -142,7 +171,7 @@ impl PerformancePage {
             p.text(
                 center,
                 Align2::CENTER_CENTER,
-                format!("{duration} 秒"),
+                label,
                 FontId::proportional(13.0),
                 if selected { color } else { t.muted },
             );
@@ -153,7 +182,15 @@ impl PerformancePage {
         }
     }
 
-    fn usage(&self, ui: &Ui, t: Theme, card: Rect, live: &LiveView, title: &str, subtitle: String) {
+    fn usage(
+        &self,
+        ui: &Ui,
+        t: Theme,
+        card: Rect,
+        live: &LiveView,
+        title: &str,
+        subtitle: String,
+    ) -> Option<Instant> {
         let p = ui.painter();
         let mut job =
             egui::text::LayoutJob::simple_singleline(subtitle, FontId::proportional(13.0), t.muted);
@@ -178,7 +215,7 @@ impl PerformancePage {
             color,
             data: &data,
         };
-        plot::draw(ui, t, live, self.seconds, &[plot]);
+        let clicked = plot::draw(ui, t, live, self.seconds, &[plot]);
         p.hline(card.x_range(), card.bottom() - 76.0, t.border());
         for (i, (label, value)) in [
             ("当前", data.current),
@@ -204,5 +241,6 @@ impl PerformancePage {
                 if i == 0 { color } else { t.fg },
             );
         }
+        clicked
     }
 }

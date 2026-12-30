@@ -7,11 +7,11 @@ RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysin
 | 页面 | 快捷键 | 可以尝试的操作 |
 | --- | --- | --- |
 | 进程管理 | `Ctrl+1` | 切换进程列表和进程树，按 `Ctrl+F` 搜索名称或 PID，点击表头排序。右键打开操作菜单，双击查看详情。按 `Esc` 先关闭菜单或弹窗，再按一次可清除筛选。 |
-| 性能监控 | `Ctrl+2` | 查看每个逻辑处理器的负载、内存详情、磁盘读写和网络上下行曲线。 |
+| 性能监控 | `Ctrl+2` | 查看各逻辑处理器负载、内存详情、磁盘读写和网络上下行曲线。点击主图回溯最近 10 分钟内的 CPU 和内存进程排行。 |
 | 系统信息 | `Ctrl+3` | 查看设备型号、硬件配置、Windows 版本、上次启动时间和系统运行时间。点击「刷新配置」重新读取本机信息。 |
 | 网络连接 | `Ctrl+4` | 按 `Ctrl+F` 输入本地端口号查询进程，或按远端端口、PID、进程名、IP 地址筛选 TCP 和 UDP 记录。 |
 
-默认打开进程管理页。点击顶部资源卡片可进入对应的性能图表，返回时保留搜索和排序。点击标题旁的「实时 · 1 秒」可同时暂停进程、性能和网络连接三个页面的刷新，再点「已暂停」就能看到最新数据。暂停期间后台仍在采集，只保留最新快照。曲线会在缺少采样的时段断开。
+默认打开进程管理页。点击顶部资源卡片可进入对应的性能图表，返回时保留搜索和排序。点击标题旁的「实时 · 1 秒」可同时暂停进程、性能和网络连接三个页面的刷新，再点「已暂停」就能看到最新数据。暂停期间后台仍在采集，恢复后会补齐最近 10 分钟内的性能记录。进程和网络连接列表只刷新到最新一帧。
 
 左下角可以切换浅色和深色外观。缩小窗口时，左侧导航自动收为图标，进程列表优先显示名称、PID、CPU 和内存。底栏显示 RustPulse 自身的 PID 和版本号。
 
@@ -38,7 +38,7 @@ RustPulse 会重新核对进程的创建时间，避免 PID 被复用时误操�
 
 ## 性能监控
 
-按 `Ctrl+2` 进入性能监控，点击顶部卡片切换资源。主图默认显示最近 60 秒，可改为 15 秒或 30 秒。鼠标移到曲线上可以查看当时的采样时间和读数。当前值取自最新一次采样，平均值和峰值只统计所选时间段内的有效读数。
+按 `Ctrl+2` 进入性能监控，点击顶部卡片切换资源。主图默认显示最近 60 秒，可改为 15 秒、30 秒或 10 分钟。鼠标移到曲线上可以查看当时的采样时间和读数。当前值取自最新一次采样，平均值和峰值只统计所选时间段内的有效读数。
 
 - **CPU** 主图默认展示整机使用率。每个逻辑处理器都有自己的百分比和小曲线，纵轴统一为 0% 至 100%。点击小图放大对应的曲线，再点一次或点击「查看总体」即可返回。处理器较多时可以在网格内滚动。
 - **内存** 显示物理内存总量、已使用量和可用量。Windows 还会显示已提交内存及上限、提交峰值、系统缓存、分页池和非分页池。已提交量表示系统已承诺提供的虚拟内存，可能高于物理内存容量。悬停在详情行上可查看说明。相关字段见 [Windows 内存性能计数器](https://learn.microsoft.com/zh-cn/windows/win32/api/psapi/ns-psapi-performance_information)。
@@ -46,6 +46,18 @@ RustPulse 会重新核对进程的创建时间，避免 PID 被复用时误操�
 - **网络** 分别汇总各网络接口的接收（下载）和发送（上传）速率，以比特每秒为单位，如 Kbps、Mbps。统计可能包含局域网及虚拟接口的流量。
 
 磁盘和网络的两张图各自调整纵轴，悬停时会同时标出同一时刻的两项读数。比较速率大小时请看数值和单位。顶部卡片显示两个方向的合计值。第一次采样、设备刚接入或计数器重置时，尚无有效差值的方向显示为 `—`。
+
+### 性能历史回溯
+
+如果刚才出现过卡顿，可以按 `Ctrl+2`，点击右上角的「历史回溯」，再点「定位峰值」。如果已经在实时主图上看到了峰值，直接点击曲线上的位置就能查看对应的进程排行。
+
+1. **选时间** 在回溯图上点击或拖动，橙色竖线标出选中的实际采样点。按 `←`、`→` 或点击时间两侧的箭头可逐点查看。切换 CPU、内存、磁盘和网络时保留选中的时刻。磁盘和网络各显示两条方向曲线，定位峰值时按两个方向的合计速率计算。
+2. **看排行** CPU 和内存分别按占用降序列出最多 5 个进程。同值时按 PID 升序排列。每行保留当时的进程名、PID、CPU 占比和内存工作集。两张榜可能包含同一进程。从单个逻辑处理器的主曲线进入时，进程 CPU 占比仍按整机算力计算。
+3. **返回实时** 点击「返回实时」或按 `Esc`。回溯期间后台继续采样，选中的记录移出最近 10 分钟后，页面会提示并选中当前最早的记录。若先暂停了显示，返回实时会恢复刷新。
+
+历史从本次启动开始，约每秒采样一次，不足 10 分钟时按已采集的时间范围绘图。曲线在漏采处断开，初次采样等缺少有效差值的读数显示为 `—`，不参与对应的排名。排行能帮助缩小排查范围，单个时刻的高占用不能直接证明卡顿原因。
+
+历史只保存在本机内存，退出后清除。进程退出或 PID 被复用不会改变已有排行。历史行仅供查看，不提供结束进程等操作。
 
 ## 系统信息
 
@@ -91,18 +103,20 @@ cargo run --locked
 - [src/main.rs](src/main.rs) 负责加载内嵌图标、配置原生窗口并启动 `eframe`。
 - [src/app.rs](src/app.rs) 实现 `eframe::App`，协调页面状态、导航和快捷键。
 - [src/model.rs](src/model.rs) 定义进程标识、资源指标和采样快照。
-- [src/monitor/](src/monitor/) 负责后台线程、进程枚举、速率计算和最新快照交付。
+- [src/model/history.rs](src/model/history.rs) 分别选出 CPU 和内存占用前 5 名，并按单调时钟淘汰过期记录。
+- [src/monitor/](src/monitor/) 负责后台线程、进程枚举、速率计算和采样交付。窗口来不及刷新时，后台仅保留一份完整快照和最近 10 分钟的性能记录。
 - [src/model/network.rs](src/model/network.rs) 定义网络连接和状态。[src/monitor/network/win.rs](src/monitor/network/win.rs) 读取 Windows 的 IPv4、IPv6 连接表和所属 PID。
 - [src/model/system.rs](src/model/system.rs) 定义设备配置。[src/monitor/system.rs](src/monitor/system.rs) 按需采集系统信息，[Windows 实现](src/monitor/system/win.rs) 补充系统版本、内存、DXGI 显卡和系统盘信息。
 - [src/actions/](src/actions/) 通过 Windows API 核对进程身份、查询可执行文件路径、定位文件和结束进程。
 - [src/ui/pages/process_page/list.rs](src/ui/pages/process_page/list.rs) 管理视图、排序和筛选。[tree.rs](src/ui/pages/process_page/tree.rs) 处理父子关系和折叠状态，[name.rs](src/ui/pages/process_page/name.rs) 绘制分支连线、箭头和进程名称。
 - [src/ui/pages/process_page/controls.rs](src/ui/pages/process_page/controls.rs) 管理进程菜单、详情、结束确认和操作结果提示。
 - [src/ui/pages/performance_page/](src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
+- [src/ui/pages/performance_page/review.rs](src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。
 - [src/ui/](src/ui/) 负责侧栏、主题、状态栏及关于弹窗，图标使用 [Phosphor Icons](assets/icons/PHOSPHOR-LICENSE.txt)。
 - [src/ui/pages/](src/ui/pages/) 分别管理四个页面，[src/ui/components/](src/ui/components/) 提供搜索框、资源卡片和图表等共用组件。
 - [src/ui/pages/network_page/](src/ui/pages/network_page/) 负责将连接关联到同一轮采样的进程，处理查询、筛选、排序、连接列表与详情面板。
 - [src/ui/pages/system_page.rs](src/ui/pages/system_page.rs) 管理配置刷新、设备摘要和运行时间，[details.rs](src/ui/pages/system_page/details.rs) 绘制硬件和操作系统详情。
-- [src/ui/live.rs](src/ui/live.rs) 管理刷新状态和最近 60 秒的资源采样。
+- [src/ui/live.rs](src/ui/live.rs) 管理刷新状态、最近 10 分钟的资源采样和按时间查找采样点。
 
 ## 开发检查
 

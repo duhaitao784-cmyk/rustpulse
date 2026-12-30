@@ -27,7 +27,7 @@ impl ProcessPage {
             t.muted,
         );
         if (!tree || !compact)
-            && let Some(sample) = live.history.back()
+            && let Some(sample) = live.latest()
         {
             let time = p.text(
                 pos2(right, y),

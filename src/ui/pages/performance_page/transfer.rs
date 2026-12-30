@@ -14,7 +14,7 @@ pub(super) fn show(
     resource: Resource,
     live: &LiveView,
     seconds: usize,
-) {
+) -> Option<std::time::Instant> {
     let p = ui.painter();
     let (labels, data) = match resource {
         Resource::Disk => (
@@ -142,5 +142,5 @@ pub(super) fn show(
             data: &data[i],
         }
     });
-    plot::draw(ui, t, live, seconds, &plots);
+    plot::draw(ui, t, live, seconds, &plots)
 }

@@ -5,6 +5,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Ve
 use egui_phosphor::regular as icons;
 use std::time::{Duration, Instant, SystemTime};
 
+mod history;
 mod network;
 mod performance;
 #[cfg(windows)]
@@ -32,6 +33,7 @@ fn sample() -> Snapshot {
     Snapshot {
         network: crate::model::network::NetworkSnapshot::empty(),
         sample: Sample {
+            rankings: Default::default(),
             at: Instant::now(),
             local_time: "09:25:10".to_owned(),
             metrics: Metrics {
@@ -134,6 +136,10 @@ impl Window {
             .visible(label)
             .unwrap_or_else(|| panic!("找不到 {label}"))
             .center();
+        self.click_at(pos, button);
+    }
+
+    fn click_at(&mut self, pos: Pos2, button: PointerButton) {
         let press = |pressed| Event::PointerButton {
             pos,
             button,

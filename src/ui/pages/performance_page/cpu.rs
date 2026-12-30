@@ -21,11 +21,7 @@ pub(super) fn show(
         strong(17.0),
         t.fg,
     );
-    let Some(sample) = live
-        .history
-        .back()
-        .filter(|s| !s.metrics.logical_cpus.is_empty())
-    else {
+    let Some(sample) = live.latest().filter(|s| !s.metrics.logical_cpus.is_empty()) else {
         p.text(
             card.center(),
             Align2::CENTER_CENTER,

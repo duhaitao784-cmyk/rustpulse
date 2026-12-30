@@ -56,7 +56,7 @@ impl Resource {
         }
     }
 
-    fn value(self, metrics: &Metrics) -> Option<f32> {
+    pub fn value(self, metrics: &Metrics) -> Option<f32> {
         match self {
             Self::Cpu => metrics.cpu_percent,
             Self::Memory => Some(metrics.memory?.percent()),
@@ -66,7 +66,7 @@ impl Resource {
     }
 
     pub fn current(self, live: &LiveView) -> Option<f32> {
-        self.value(&live.history.back()?.metrics)
+        self.value(&live.latest()?.metrics)
     }
 
     /// 横轴使用实际经过的秒数。刚启动或暂停过的窗口不会补造数据。
@@ -219,7 +219,7 @@ pub fn metric_cards(
     clicked
 }
 
-/// 折线与其下方的渐变共用采样点。暂停或漏采时断开折线。
+/// 折线与其下方的渐变共用采样点。漏采时断开折线。
 pub fn chart(
     p: &Painter,
     rect: Rect,
@@ -243,7 +243,7 @@ pub fn chart(
         let x = rect.right() - rect.width() * age / seconds;
         let height = ((value - low) / (high - low)).clamp(0.0, 1.0);
         let point = pos2(x, rect.bottom() - height * rect.height());
-        if i > 0 && samples[i - 1].0 - age > 1.8 {
+        if i > 0 && samples[i - 1].0 - age > crate::ui::live::MAX_GAP_SECONDS {
             if points.len() == 1 {
                 p.circle_filled(points[0], width, color);
             } else {
@@ -306,13 +306,15 @@ mod tests {
         let mut live = LiveView::default();
         let start = Instant::now();
         for (seconds, cpu) in [
-            (0, Some(1.0)),
-            (1, Some(2.0)),
-            (46, Some(3.0)),
-            (60, None),
-            (61, Some(4.0)),
+            (0, Some(99.0)),
+            (1, Some(1.0)),
+            (541, Some(2.0)),
+            (586, Some(3.0)),
+            (600, None),
+            (601, Some(4.0)),
         ] {
             live.push(Sample {
+                rankings: Default::default(),
                 at: start + Duration::from_secs(seconds),
                 local_time: String::new(),
                 metrics: Metrics {
@@ -321,7 +323,13 @@ mod tests {
                 },
             });
         }
-        assert_eq!(live.history.len(), 4);
+        assert_eq!(live.history.len(), 5);
+        assert_eq!(
+            Resource::Cpu.series(&live, 600.0).first(),
+            Some(&(600.0, 1.0))
+        );
+        assert!(live.nearest(600.0, 130.0).is_none());
+        assert_eq!(live.nearest(600.0, 59.6).unwrap().0, 60.0);
         assert_eq!(Resource::Cpu.series(&live, 15.0), [(15.0, 3.0), (0.0, 4.0)]);
         assert_eq!(
             Resource::Cpu.series(&live, 60.0),

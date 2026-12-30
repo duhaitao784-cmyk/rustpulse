@@ -13,14 +13,14 @@ use theme::{Theme, strong};
 
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
-pub fn content(ui: &mut Ui, theme: Theme, page: pages::Page, draw: impl FnOnce(&mut Ui)) {
+pub fn content(ui: &mut Ui, theme: Theme, view: impl egui::AsIdSalt, draw: impl FnOnce(&mut Ui)) {
     let margin = if ui.available_width() < 660.0 { 14 } else { 26 };
     egui::CentralPanel::default()
         .frame(Frame::NONE.fill(theme.bg).inner_margin(margin))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             egui::ScrollArea::vertical()
-                .id_salt(page)
+                .id_salt(view)
                 .auto_shrink([false, false])
                 .show(ui, draw);
         });

@@ -20,7 +20,7 @@ impl Series {
     pub fn new(live: &LiveView, seconds: usize, read: impl Fn(&Metrics) -> Option<f32>) -> Self {
         let points = live.series(seconds as f32, &read);
         Self {
-            current: live.history.back().and_then(|sample| read(&sample.metrics)),
+            current: live.latest().and_then(|sample| read(&sample.metrics)),
             average: (!points.is_empty())
                 .then(|| points.iter().map(|p| p.1).sum::<f32>() / points.len() as f32),
             peak: points.iter().map(|p| p.1).reduce(f32::max),
@@ -43,24 +43,46 @@ pub(super) struct Plot<'a> {
 }
 
 /// 同一鼠标位置对应同一帧采样，两条曲线各自计算纵轴范围。
-pub(super) fn draw(ui: &Ui, t: Theme, live: &LiveView, seconds: usize, plots: &[Plot<'_>]) {
+pub(super) fn draw(
+    ui: &Ui,
+    t: Theme,
+    live: &LiveView,
+    seconds: usize,
+    plots: &[Plot<'_>],
+) -> Option<std::time::Instant> {
     let mut hovered = None;
     for (i, plot) in plots.iter().enumerate() {
         let rect = plot.rect;
-        let response = ui.interact(rect, ui.make_persistent_id(("plot", i)), Sense::hover());
+        let response = ui.interact(
+            rect.expand(3.0),
+            ui.make_persistent_id(("plot", i)),
+            Sense::click_and_drag(),
+        );
         if let Some(pos) = response.hover_pos() {
-            let target = (rect.right() - pos.x) / rect.width() * seconds as f32;
+            let target = ((rect.right() - pos.x) / rect.width()).clamp(0.0, 1.0) * seconds as f32;
             hovered = live
-                .window(seconds as f32)
-                .filter(|(age, _)| (*age - target).abs() <= 0.8)
-                .min_by(|a, b| (a.0 - target).abs().total_cmp(&(b.0 - target).abs()))
-                .map(|(age, sample)| (response, age, &sample.local_time));
+                .nearest(seconds as f32, target)
+                .filter(|(age, _)| {
+                    plots
+                        .iter()
+                        .any(|p| p.data.points.iter().any(|v| v.0 == *age))
+                })
+                .map(|(age, sample)| {
+                    (
+                        response.on_hover_cursor(egui::CursorIcon::Crosshair),
+                        age,
+                        sample,
+                    )
+                });
         }
     }
     for plot in plots {
         plot.paint(ui, t, live, seconds);
     }
-    if let Some((response, age, time)) = hovered {
+    if let Some((response, age, sample)) = hovered {
+        if response.clicked() || response.drag_stopped() {
+            return Some(sample.at);
+        }
         let mut readings = Vec::with_capacity(plots.len());
         for plot in plots {
             let x = plot.rect.right() - plot.rect.width() * age / seconds as f32;
@@ -87,12 +109,56 @@ pub(super) fn draw(ui: &Ui, t: Theme, live: &LiveView, seconds: usize, plots: &[
             .show(|ui| {
                 // 数值位数和单位实时变化时，让每个方向始终独占一行。
                 ui.set_min_width(if plots.len() == 1 { 152.0 } else { 120.0 });
-                ui.label(egui::RichText::new(time).monospace().color(t.secondary));
+                ui.label(
+                    egui::RichText::new(&sample.local_time)
+                        .monospace()
+                        .color(t.secondary),
+                );
                 for (color, label) in readings {
                     ui.add(egui::Label::new(egui::RichText::new(label).color(color)).extend());
                 }
+                ui.label(
+                    egui::RichText::new("点击查看进程排行")
+                        .size(12.0)
+                        .color(t.muted),
+                );
             });
     }
+    None
+}
+
+pub(super) fn y_axis(
+    p: &egui::Painter,
+    t: Theme,
+    rect: Rect,
+    resource: Resource,
+    peak: f32,
+) -> f32 {
+    let ceiling = resource.ceiling(peak);
+    let (factor, unit) = resource.scale(peak);
+    let steps = if rect.height() < 130.0 { 2 } else { 4 };
+    for n in 0..=steps {
+        let y = rect.bottom() - rect.height() * n as f32 / steps as f32;
+        let value = ceiling * factor * n as f32 / steps as f32;
+        p.hline(rect.x_range(), y, t.border());
+        let label = if unit == "%" {
+            format!("{value:.0}%")
+        } else {
+            let number = format!("{value:.2}");
+            format!(
+                "{} {unit}",
+                number.trim_end_matches('0').trim_end_matches('.')
+            )
+        };
+        p.text(
+            pos2(rect.left() - 10.0, y),
+            Align2::RIGHT_CENTER,
+            label,
+            FontId::proportional(12.0),
+            t.muted,
+        );
+    }
+    ceiling
 }
 
 impl Plot<'_> {
@@ -103,36 +169,32 @@ impl Plot<'_> {
     fn paint(&self, ui: &Ui, t: Theme, live: &LiveView, seconds: usize) {
         let p = ui.painter();
         let rect = self.rect;
-        let ceiling = self.ceiling();
-        let (factor, unit) = self.resource.scale(self.data.peak.unwrap_or_default());
-        let steps = if rect.height() < 130.0 { 2 } else { 4 };
-        for n in 0..=steps {
-            let y = rect.bottom() - rect.height() * n as f32 / steps as f32;
-            let value = ceiling * factor * n as f32 / steps as f32;
-            p.hline(rect.x_range(), y, t.border());
-            let label = if unit == "%" {
-                format!("{value:.0}%")
-            } else {
-                let number = format!("{value:.2}");
-                format!(
-                    "{} {unit}",
-                    number.trim_end_matches('0').trim_end_matches('.')
-                )
-            };
-            p.text(
-                pos2(rect.left() - 10.0, y),
-                Align2::RIGHT_CENTER,
-                label,
-                FontId::proportional(12.0),
-                t.muted,
-            );
-        }
-        let divisions = if rect.width() < 420.0 { 3 } else { 5 };
+        let ceiling = y_axis(
+            p,
+            t,
+            rect,
+            self.resource,
+            self.data.peak.unwrap_or_default(),
+        );
+        let divisions = if seconds <= 60 && rect.width() < 420.0 {
+            3
+        } else {
+            5
+        };
         for n in 0..=divisions {
             let x = rect.left() + rect.width() * n as f32 / divisions as f32;
             let age = seconds - n * seconds / divisions;
             let label = if n == divisions {
-                if live.paused { "暂停时" } else { "现在" }.to_owned()
+                if live.error.is_some() {
+                    "中断前"
+                } else if live.paused {
+                    "暂停时"
+                } else {
+                    "现在"
+                }
+                .to_owned()
+            } else if age >= 120 {
+                format!("{} 分钟前", age / 60)
             } else {
                 format!("{age} 秒前")
             };
@@ -188,6 +250,7 @@ mod tests {
             (0, None),
         ] {
             live.push(Sample {
+                rankings: Default::default(),
                 at: start + Duration::from_secs(18 - age),
                 local_time: String::new(),
                 metrics: Metrics {

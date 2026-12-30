@@ -62,7 +62,7 @@ impl RustPulse {
             }
             Err(message) => {
                 self.live.error = Some(message);
-                self.live.history.clear();
+                crate::model::history::expire(&mut self.live.history, std::time::Instant::now());
                 self.network
                     .update(crate::model::network::NetworkSnapshot::empty());
                 self.processes.update(Vec::new());
@@ -89,8 +89,11 @@ impl eframe::App for RustPulse {
             && let Some(monitor) = &self.monitor
         {
             ui.ctx().request_repaint_after(crate::monitor::INTERVAL * 3);
-            if let Some(reading) = monitor.poll() {
-                self.update_data(reading);
+            if let Some(delivery) = monitor.poll() {
+                for sample in delivery.earlier {
+                    self.live.push(sample);
+                }
+                self.update_data(delivery.latest);
             }
         }
         if !self.show_about && !self.processes.blocks_shortcuts() {
@@ -107,7 +110,11 @@ impl eframe::App for RustPulse {
                 egui::Theme::Light
             });
         }
-        ui::content(ui, theme, self.page, |ui| match self.page {
+        let view_id = (
+            self.page,
+            self.page == Page::Performance && self.performance.reviewing(),
+        );
+        ui::content(ui, theme, view_id, |ui| match self.page {
             Page::Processes => {
                 if let Some(resource) =
                     self.processes
@@ -117,7 +124,9 @@ impl eframe::App for RustPulse {
                     self.page = Page::Performance;
                 }
             }
-            Page::Performance => self.performance.show(ui, theme, &mut self.live),
+            Page::Performance => self
+                .performance
+                .show(ui, theme, &mut self.live, !self.show_about),
             Page::System => self.system.show(ui, theme),
             Page::Network => self.network.show(
                 ui,

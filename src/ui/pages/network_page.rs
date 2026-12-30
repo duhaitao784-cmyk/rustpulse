@@ -152,7 +152,7 @@ impl NetworkPage {
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
-        } else if let Some(sample) = live.history.back() {
+        } else if let Some(sample) = live.latest() {
             p.text(
                 top.right_center(),
                 Align2::RIGHT_CENTER,

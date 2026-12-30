@@ -3,9 +3,10 @@ mod memory;
 mod network;
 pub mod system;
 
-use crate::model::Snapshot;
+use crate::model::{Sample, Snapshot, history};
 use collector::Collector;
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -14,17 +15,42 @@ use std::{
 pub const INTERVAL: Duration = Duration::from_secs(1);
 pub type Reading = Result<Snapshot, &'static str>;
 
-/// 只交付最新快照。窗口最小化或暂停显示时，后台不会积压进程列表。
+/// 慢帧、最小化和暂停期间，旧快照只保留曲线与排行，完整进程和连接表仅保留一份。
+pub struct Delivery {
+    pub earlier: VecDeque<Sample>,
+    pub latest: Reading,
+}
+
+impl Delivery {
+    fn new(latest: Reading) -> Self {
+        Self {
+            earlier: VecDeque::new(),
+            latest,
+        }
+    }
+
+    fn replace(&mut self, reading: Reading) {
+        if let Ok(previous) = std::mem::replace(&mut self.latest, reading) {
+            self.earlier.push_back(previous.sample);
+        }
+        let now = self
+            .latest
+            .as_ref()
+            .map_or_else(|_| Instant::now(), |s| s.sample.at);
+        history::expire(&mut self.earlier, now);
+    }
+}
+
 pub struct Monitor {
-    latest: Arc<Mutex<Option<Reading>>>,
+    pending: Arc<Mutex<Option<Delivery>>>,
     stop: mpsc::Sender<()>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Monitor {
     pub fn start(repaint: impl Fn() + Send + 'static) -> std::io::Result<Self> {
-        let latest = Arc::new(Mutex::new(None));
-        let slot = Arc::clone(&latest);
+        let pending = Arc::new(Mutex::new(None::<Delivery>));
+        let slot = Arc::clone(&pending);
         let (stop, receiver) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("rustpulse-monitor".into())
@@ -39,8 +65,12 @@ impl Monitor {
                     if reading.is_err() {
                         collector = None;
                     }
-                    if let Ok(mut pending) = slot.lock() {
-                        *pending = Some(reading);
+                    if let Ok(mut slot) = slot.lock() {
+                        if let Some(batch) = slot.as_mut() {
+                            batch.replace(reading);
+                        } else {
+                            *slot = Some(Delivery::new(reading));
+                        }
                     }
                     repaint();
                     // Windows 首次初始化性能计数器可能较慢，避免紧接着采一次过短的间隔。
@@ -53,17 +83,17 @@ impl Monitor {
                 }
             })?;
         Ok(Self {
-            latest,
+            pending,
             stop,
             worker: Some(worker),
         })
     }
 
-    pub fn poll(&self) -> Option<Reading> {
+    pub fn poll(&self) -> Option<Delivery> {
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
-            return Some(Err("采集线程已停止，请重启 RustPulse"));
+            return Some(Delivery::new(Err("采集线程已停止，请重启 RustPulse")));
         }
-        self.latest.try_lock().ok()?.take()
+        self.pending.try_lock().ok()?.take()
     }
 }
 
@@ -79,6 +109,39 @@ impl Drop for Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Metrics, network::NetworkSnapshot};
+
+    #[test]
+    fn long_pause_only_retains_the_last_ten_minutes_and_one_complete_snapshot() {
+        let start = Instant::now();
+        let snapshot = |seconds| {
+            Ok(Snapshot {
+                sample: Sample {
+                    at: start + Duration::from_secs(seconds),
+                    local_time: seconds.to_string(),
+                    metrics: Metrics::default(),
+                    rankings: Default::default(),
+                },
+                processes: Vec::new(),
+                network: NetworkSnapshot::empty(),
+            })
+        };
+        let mut batch = Delivery::new(snapshot(0));
+        for second in 1..=1200 {
+            if second == 740 {
+                batch.replace(Err("一次采样失败"));
+            } else {
+                batch.replace(snapshot(second));
+            }
+        }
+        assert_eq!(batch.earlier.len(), 599);
+        assert_eq!(batch.earlier.front().unwrap().local_time, "600");
+        assert_eq!(batch.earlier.back().unwrap().local_time, "1199");
+        assert!(!batch.earlier.iter().any(|s| s.local_time == "740"));
+        assert_eq!(batch.latest.as_ref().unwrap().sample.local_time, "1200");
+        batch.replace(snapshot(1900));
+        assert!(batch.earlier.is_empty());
+    }
 
     #[test]
     fn slow_consumer_receives_the_latest_snapshot_and_drop_stops_the_worker() {
@@ -91,7 +154,36 @@ mod tests {
         for _ in 0..2 {
             updates.recv_timeout(Duration::from_secs(20)).unwrap();
         }
-        let snapshot = monitor.poll().unwrap().unwrap();
+        let delivery = monitor.poll().unwrap();
+        let snapshot = delivery.latest.unwrap();
+        assert!(!delivery.earlier.is_empty());
+        assert!(delivery.earlier.back().unwrap().at < snapshot.sample.at);
+        let available = snapshot
+            .processes
+            .iter()
+            .filter(|p| p.memory_bytes.is_some())
+            .count();
+        assert_eq!(
+            snapshot.sample.rankings.memory.len(),
+            available.min(history::LIMIT)
+        );
+        assert!(!snapshot.sample.rankings.cpu.is_empty());
+        for row in snapshot
+            .sample
+            .rankings
+            .cpu
+            .iter()
+            .chain(&snapshot.sample.rankings.memory)
+        {
+            let actual = snapshot
+                .processes
+                .iter()
+                .find(|p| p.key.pid == row.pid)
+                .unwrap();
+            assert_eq!(row.name.as_ref(), actual.name);
+            assert_eq!(row.cpu_percent, actual.cpu_percent);
+            assert_eq!(row.memory_bytes, actual.memory_bytes);
+        }
         assert!(snapshot.sample.metrics.cpu_percent.is_some());
         assert!(
             snapshot
