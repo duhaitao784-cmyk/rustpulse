@@ -71,7 +71,7 @@ git config --local push.followTags true
 - [src/model/network.rs](../src/model/network.rs) 定义网络连接和状态。[src/monitor/network/win.rs](../src/monitor/network/win.rs) 读取 Windows 的 IPv4、IPv6 连接表和所属 PID。
 - [src/model/system.rs](../src/model/system.rs) 定义设备配置。[src/monitor/system.rs](../src/monitor/system.rs) 按需采集系统信息，[Windows 实现](../src/monitor/system/win.rs) 补充系统版本、内存、DXGI 显卡和系统盘信息。
 - [src/actions/](../src/actions/) 通过 Windows API 核对进程身份、查询可执行文件路径、定位文件和结束进程。
-- [src/ui/pages/process_page/list.rs](../src/ui/pages/process_page/list.rs) 管理视图、排序和筛选。[tree.rs](../src/ui/pages/process_page/tree.rs) 处理父子关系和折叠状态，[name.rs](../src/ui/pages/process_page/name.rs) 绘制分支连线、箭头和进程名称。
+- [src/ui/pages/process_page/list.rs](../src/ui/pages/process_page/list.rs) 管理视图、排序和筛选。[tree.rs](../src/ui/pages/process_page/tree.rs) 处理父子关系和折叠状态。[usage.rs](../src/ui/pages/process_page/usage.rs) 在筛选前沿同一份父链从叶子向上汇总资源，显示和排序共用结果，保留原始进程读数。[name.rs](../src/ui/pages/process_page/name.rs) 绘制分支连线、箭头、名称和成员数。
 - [src/ui/pages/process_page/controls.rs](../src/ui/pages/process_page/controls.rs) 管理进程菜单、详情、结束确认和操作结果提示。
 - [src/ui/pages/performance_page/](../src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
 - [src/ui/pages/performance_page/review.rs](../src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](../src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](../src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。

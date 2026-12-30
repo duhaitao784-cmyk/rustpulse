@@ -38,6 +38,79 @@ fn rows(list: &ProcessList) -> Vec<(u32, usize)> {
 }
 
 #[test]
+fn subtree_totals_keep_independent_coverage_and_leave_the_snapshot_untouched() {
+    let mut root = process(1, 0, 1);
+    root.cpu_percent = Some(2.5);
+    root.memory_bytes = Some(10);
+    let mut child = process(2, 1, 2);
+    child.memory_bytes = Some(20);
+    child.read_bytes_sec = Some(0.0);
+    let mut leaf = process(3, 2, 3);
+    leaf.cpu_percent = Some(4.0);
+    leaf.memory_bytes = Some(40);
+    let mut list = tree(vec![root, child, leaf]);
+    let total = list.usage[0];
+    assert_eq!(total.members, 3);
+    assert_eq!((total.cpu.known, total.cpu.value()), (2, Some(6.5)));
+    assert_eq!((total.memory.known, total.memory.value()), (3, Some(70)));
+    assert_eq!((total.read.known, total.read.value()), (1, Some(0.0)));
+    assert_eq!((total.write.known, total.write.value()), (0, None));
+    assert_eq!(list.usage[1].memory.value(), Some(60));
+    assert_eq!(list.data[0].memory_bytes, Some(10));
+    assert_eq!(list.data[1].cpu_percent, None);
+
+    for (tree_mode, grouped) in [(true, false), (false, true)] {
+        list.tree_mode = tree_mode;
+        list.grouped = grouped;
+        list.rebuild();
+        assert_eq!(list.usage[0].members, 1);
+        assert_eq!(list.usage[0].cpu.value(), Some(2.5));
+        assert_eq!(list.usage[0].memory.value(), Some(10));
+    }
+}
+
+#[test]
+fn resource_sort_uses_group_values_at_each_level_and_keeps_unknown_groups_last() {
+    for column in [Column::Cpu, Column::Memory, Column::Read, Column::Write] {
+        let measured = |pid, parent, value: u32| {
+            let mut p = process(pid, parent, 1);
+            match column {
+                Column::Cpu => p.cpu_percent = Some(value as f32),
+                Column::Memory => p.memory_bytes = Some(u64::from(value)),
+                Column::Read => p.read_bytes_sec = Some(value as f32),
+                Column::Write => p.write_bytes_sec = Some(value as f32),
+                _ => unreachable!(),
+            }
+            p
+        };
+        let mut list = tree(vec![
+            measured(1, 0, 0),
+            process(2, 1, 1),
+            measured(3, 2, 6),
+            measured(4, 1, 4),
+            measured(5, 0, 8),
+            process(6, 0, 1),
+            process(7, 6, 1),
+        ]);
+        list.sort_by(column);
+        assert_eq!(
+            rows(&list),
+            [(1, 0), (2, 1), (3, 2), (4, 1), (5, 0), (6, 0), (7, 1)]
+        );
+        list.sort_by(column);
+        assert_eq!(
+            rows(&list),
+            [(5, 0), (1, 0), (4, 1), (2, 1), (3, 2), (6, 0), (7, 1)]
+        );
+        list.fold_all(true);
+        assert_eq!(rows(&list), [(5, 0), (1, 0), (6, 0)]);
+        list.grouped = false;
+        list.rebuild();
+        assert_eq!(rows(&list), [(1, 0), (5, 0), (6, 0)]);
+    }
+}
+
+#[test]
 fn parents_precede_descendants_and_only_siblings_swap_when_sorted() {
     let mut list = tree(vec![
         process(1, 5, 3),
@@ -82,6 +155,8 @@ fn missing_late_self_and_cyclic_parents_do_not_lose_or_repeat_processes() {
     ];
     let mut list = tree(data.clone());
     assert_eq!(rows(&list), expected);
+    assert_eq!(list.usage[1].members, 3); // 8 → 9 → 1，环中的成员只算一次
+    assert_eq!(list.usage[2].members, 2);
     data.reverse();
     list.update(data);
     assert_eq!(rows(&list), expected);
@@ -116,6 +191,8 @@ fn folds_follow_instances_across_refresh_and_new_children_not_reused_pids() {
         process(5, 2, 5),
     ]);
     assert_eq!(rows(&list), [(1, 0), (2, 1), (5, 2), (3, 0)]);
+    assert_eq!(list.usage[0].members, 3);
+    assert_eq!(list.usage[1].members, 2); // 复用 PID 2 后不再包含旧子进程 3
     list.update(vec![child, process(5, 2, 5)]);
     assert_eq!(rows(&list), [(3, 0), (5, 0)]);
 }
@@ -158,4 +235,5 @@ fn deep_process_chains_do_not_depend_on_the_call_stack_or_guide_width() {
     assert_eq!(list.visible.len(), 10_000);
     list.fold_all(true);
     assert_eq!(rows(&list), [(1, 0)]);
+    assert_eq!(list.usage[list.visible[0].index].members, 10_000);
 }

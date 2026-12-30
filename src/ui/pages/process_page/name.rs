@@ -9,6 +9,7 @@ pub(super) fn draw(
     cell: Rect,
     proc: &Process,
     branch: Option<Row>,
+    members: usize,
     t: Theme,
 ) -> Option<Response> {
     let p = ui.painter();
@@ -84,11 +85,20 @@ pub(super) fn draw(
                     String::new()
                 }
             )));
-            let number = row.children.to_string();
-            let width = (number.len() as f32 * 7.0 + 12.0).max(22.0);
-            if right - x - width >= 80.0 {
+        }
+        // 筛选可能隐藏全部子行，仍要标明此处显示的是整组读数。
+        if members > 1 || row.children > 0 {
+            let number = if members > 1 {
+                format!("共 {members}")
+            } else {
+                row.children.to_string()
+            };
+            let ink = if members > 1 { t.accent } else { t.secondary };
+            let text = p.layout_no_wrap(number, strong(12.0), ink);
+            let width = (text.size().x + 12.0).max(22.0);
+            if right - x - width >= if compact { 48.0 } else { 88.0 } {
                 right -= width + 8.0;
-                badge = Some((number, width));
+                badge = Some((text, width, ink));
             }
         }
         x += 14.0;
@@ -107,14 +117,15 @@ pub(super) fn draw(
         egui::text::LayoutJob::simple_singleline(proc.name.clone(), FontId::proportional(14.0), fg);
     job.wrap = egui::text::TextWrapping::truncate_at_width((right - x).max(1.0));
     let text = p.layout_job(job);
-    if let Some((number, width)) = badge {
+    if let Some((number, width, ink)) = badge {
         let at = pos2(x + text.size().x + 8.0 + width * 0.5, y);
+        let fill = if members > 1 { t.brand } else { t.muted };
         p.rect_filled(
             Rect::from_center_size(at, vec2(width, 19.0)),
             6,
-            t.muted.gamma_multiply(0.14),
+            fill.gamma_multiply(0.14),
         );
-        p.text(at, Align2::CENTER_CENTER, number, strong(12.0), t.secondary);
+        p.galley(at - number.size() * 0.5, number, ink);
     }
     p.galley(pos2(x, y - text.size().y * 0.5), text, fg);
     toggle

@@ -12,21 +12,31 @@ impl ProcessPage {
         let mut right = bar.right() - 2.0;
         let tree = self.list.tree_mode;
         let total = self.list.data.len();
-        let count = if tree && !self.list.query.trim().is_empty() {
+        let searching = !self.list.query.trim().is_empty();
+        let count = if tree && searching {
             format!("匹配 {} 个进程", self.list.matched)
-        } else if self.list.visible.len() < total || !self.list.query.trim().is_empty() {
+        } else if self.list.visible.len() < total || searching {
             format!("{} / {total} 个进程", self.list.visible.len())
         } else {
             format!("{total} 个进程")
         };
-        let count = p.text(
-            pos2(left + 14.0, y),
-            Align2::LEFT_CENTER,
-            count,
-            FontId::proportional(13.0),
-            t.muted,
-        );
-        if (!tree || !compact)
+        // 小窗口也给汇总开关和两个折叠按钮留足空间。
+        let count_left = left + if compact && tree { 8.0 } else { 14.0 };
+        let count_width = right - count_left - if tree { 176.0 } else { 0.0 };
+        let count = p.layout_no_wrap(count, FontId::proportional(13.0), t.muted);
+        let count = if count.size().x > count_width {
+            let short = if searching {
+                format!("匹配 {}", self.list.matched)
+            } else {
+                format!("{} / {total}", self.list.visible.len())
+            };
+            p.layout_no_wrap(short, FontId::proportional(13.0), t.muted)
+        } else {
+            count
+        };
+        let count_right = count_left + count.size().x;
+        p.galley(pos2(count_left, y - count.size().y / 2.0), count, t.muted);
+        if (!tree || right - count_right >= 325.0)
             && let Some(sample) = live.latest()
         {
             let time = p.text(
@@ -46,10 +56,11 @@ impl ProcessPage {
             right = time.left() - 40.0;
         }
         if tree {
-            let labels = right - count.right() >= 204.0;
-            right = self.fold_buttons(ui, t, right, y, labels) - 12.0;
+            let labels = right - count_right >= 294.0;
+            right = self.fold_buttons(ui, t, right, y, labels);
+            right = self.group_toggle(ui, t, right, y) - 12.0;
         }
-        let space = right - count.right();
+        let space = right - count_right;
         if space >= 150.0
             && let Some(row) = self.list.selected_row()
         {
@@ -129,13 +140,50 @@ impl ProcessPage {
                 color,
             );
             click.on_hover_text(if tree {
-                "按父子关系展示进程，数字表示直接子进程数\n选中父进程后，按 ← 折叠，按 → 展开"
+                "按父子关系展示进程，可按组汇总资源占用\n选中父进程后，按 ← 折叠，按 → 展开"
             } else {
                 "将所有进程放在一起排序"
             });
             left = rect.right();
         }
         left
+    }
+
+    fn group_toggle(&mut self, ui: &Ui, t: Theme, right: f32, y: f32) -> f32 {
+        let rect = Rect::from_center_size(pos2(right - 44.0, y), vec2(88.0, 30.0));
+        let click = action(ui, rect, "group-usage").on_hover_text(
+            "汇总本进程及全部后代的 CPU、内存和读写 I/O\n折叠和搜索不影响总量。取消勾选可查看各进程自身占用。",
+        );
+        if click.clicked() {
+            self.list.grouped = !self.list.grouped;
+            self.list.rebuild();
+            ui.ctx().request_repaint();
+        }
+        let grouped = self.list.grouped;
+        click.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), grouped, "按组汇总")
+        });
+        let p = ui.painter();
+        let color = if grouped || click.hovered() || click.has_focus() {
+            p.rect_filled(rect, 6, t.brand.gamma_multiply(0.10));
+            t.accent
+        } else {
+            t.secondary
+        };
+        let glyph = if grouped {
+            icons::CHECK_SQUARE
+        } else {
+            icons::SQUARE
+        };
+        icon(p, rect.left_center() + vec2(16.0, 0.0), glyph, 17.0, color);
+        p.text(
+            rect.left_center() + vec2(29.0, 0.0),
+            Align2::LEFT_CENTER,
+            "按组汇总",
+            FontId::proportional(13.0),
+            color,
+        );
+        rect.left()
     }
 
     fn fold_buttons(&mut self, ui: &Ui, t: Theme, mut right: f32, y: f32, labels: bool) -> f32 {

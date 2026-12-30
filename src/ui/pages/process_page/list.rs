@@ -1,4 +1,7 @@
-use super::tree::{Row, Tree};
+use super::{
+    Usage,
+    tree::{Row, Tree},
+};
 use crate::model::{Process, ProcessKey};
 use std::cmp::Ordering;
 
@@ -8,12 +11,14 @@ mod tests;
 pub(super) struct ProcessList {
     pub query: String,
     pub tree_mode: bool,
+    pub grouped: bool,
     list_order: (Column, bool),
     tree_order: (Column, bool),
     tree: Tree,
     pub selected: Option<ProcessKey>,
     pub matched: usize,
     pub visible: Vec<Row>,
+    pub usage: Vec<Usage>,
     pub data: Vec<Process>,
 }
 
@@ -22,12 +27,14 @@ impl Default for ProcessList {
         Self {
             query: String::new(),
             tree_mode: false,
+            grouped: true,
             list_order: (Column::Cpu, false),
             tree_order: (Column::Name, true),
             tree: Tree::default(),
             selected: None,
             matched: 0,
             visible: Vec::new(),
+            usage: Vec::new(),
             data: Vec::new(),
         }
     }
@@ -69,7 +76,9 @@ impl Column {
         }
     }
 
-    fn compare(self, a: &Process, b: &Process, ascending: bool) -> Ordering {
+    fn compare(self, list: &ProcessList, i: usize, j: usize, ascending: bool) -> Ordering {
+        let (a, b) = (&list.data[i], &list.data[j]);
+        let (left, right) = (&list.usage[i], &list.usage[j]);
         let direction = |order: Ordering| if ascending { order } else { order.reverse() };
         match self {
             Self::Name => direction(
@@ -81,13 +90,13 @@ impl Column {
             Self::Pid => direction(a.key.pid.cmp(&b.key.pid)),
             Self::State => direction(a.state.cmp(&b.state)),
             // 首轮还没有 CPU 差值，优先展示可读取内存的进程。
-            Self::Cpu if a.cpu_percent.is_none() && b.cpu_percent.is_none() => {
-                compare_metric(a.memory_bytes, b.memory_bytes, false)
+            Self::Cpu if left.cpu.known == 0 && right.cpu.known == 0 => {
+                compare_metric(left.memory.value(), right.memory.value(), false)
             }
-            Self::Cpu => compare_metric(a.cpu_percent, b.cpu_percent, ascending),
-            Self::Memory => compare_metric(a.memory_bytes, b.memory_bytes, ascending),
-            Self::Read => compare_metric(a.read_bytes_sec, b.read_bytes_sec, ascending),
-            Self::Write => compare_metric(a.write_bytes_sec, b.write_bytes_sec, ascending),
+            Self::Cpu => compare_metric(left.cpu.value(), right.cpu.value(), ascending),
+            Self::Memory => compare_metric(left.memory.value(), right.memory.value(), ascending),
+            Self::Read => compare_metric(left.read.value(), right.read.value(), ascending),
+            Self::Write => compare_metric(left.write.value(), right.write.value(), ascending),
         }
         .then_with(|| a.key.pid.cmp(&b.key.pid))
     }
@@ -165,11 +174,19 @@ impl ProcessList {
 
     /// 只在收到新样本或视图变化时重建索引，不在鼠标移动时重复排序。
     pub fn rebuild(&mut self) {
+        self.usage.clear();
         if self.data.is_empty() {
             // 采集暂时失败时不丢弃折叠状态，恢复后再核对进程实例。
             self.visible.clear();
             self.matched = 0;
             return;
+        }
+        self.usage.extend(self.data.iter().map(Usage::from));
+        let parents = self.tree_mode.then(|| self.tree.prepare(&self.data));
+        if self.grouped
+            && let Some(parents) = &parents
+        {
+            Usage::aggregate(&mut self.usage, parents);
         }
         let query = self.query.trim().to_lowercase();
         let matches: Vec<_> = self
@@ -186,9 +203,9 @@ impl ProcessList {
         let mut order: Vec<_> = (0..self.data.len())
             .filter(|&i| self.tree_mode || matches[i])
             .collect();
-        order.sort_unstable_by(|&a, &b| sort.compare(&self.data[a], &self.data[b], ascending));
-        self.visible = if self.tree_mode {
-            self.tree.rows(&self.data, order, &matches)
+        order.sort_unstable_by(|&a, &b| sort.compare(self, a, b, ascending));
+        self.visible = if let Some(parents) = parents {
+            self.tree.rows(&self.data, &parents, order, &matches)
         } else {
             order
                 .into_iter()

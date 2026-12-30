@@ -3,6 +3,7 @@ mod list;
 mod name;
 mod toolbar;
 mod tree;
+mod usage;
 
 use super::Page;
 use crate::model::{Process, ProcessKey, ProcessState};
@@ -16,6 +17,7 @@ use egui::{Align2, FontId, Key, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 use list::{Column, ProcessList};
 pub(super) use name::process_icon;
+use usage::Usage;
 
 #[derive(Default)]
 pub struct ProcessPage {
@@ -150,7 +152,19 @@ impl ProcessPage {
             );
             let click = action(ui, cell, ("sort", column));
             let click = if self.list.tree_mode {
-                click.on_hover_text(format!("{}\n仅对同级进程排序", column.tip()))
+                let mut tip = format!("{}\n仅对同级进程排序", column.tip());
+                if self.list.grouped
+                    && matches!(
+                        column,
+                        Column::Cpu | Column::Memory | Column::Read | Column::Write
+                    )
+                {
+                    tip.push_str("，按整组占用比较\n* 仅汇总有读数的成员，— 表示整组暂无读数");
+                    if column == Column::Memory {
+                        tip.push_str("\n工作集相加可能重复计算共享内存");
+                    }
+                }
+                click.on_hover_text(tip)
             } else {
                 click.on_hover_text(column.tip())
             };
@@ -233,6 +247,7 @@ impl ProcessPage {
                 for i in range {
                     let entry = self.list.visible[i];
                     let process = &self.list.data[entry.index];
+                    let usage = &self.list.usage[entry.index];
                     let rect = row(ui, height);
                     let click = action(ui, rect, ("process", process.key));
                     let p = ui.painter();
@@ -250,9 +265,15 @@ impl ProcessPage {
                         );
                     }
                     let cell = Rect::from_min_size(rect.min, vec2(columns[0].2, rect.height()));
-                    let arrow =
-                        name::draw(ui, cell, process, self.list.tree_mode.then_some(entry), t);
-                    draw_metrics(p, rect, process, columns, t);
+                    let arrow = name::draw(
+                        ui,
+                        cell,
+                        process,
+                        self.list.tree_mode.then_some(entry),
+                        usage.members,
+                        t,
+                    );
+                    draw_metrics(p, rect, process, usage, columns, t);
                     if arrow.as_ref().is_some_and(egui::Response::clicked) {
                         toggle = Some(process.key);
                     } else if click.secondary_clicked()
@@ -293,7 +314,9 @@ impl ProcessPage {
                                 entry.depth + 1
                             ));
                         }
-                        if process.cpu_percent.is_none() || process.memory_bytes.is_none() {
+                        if usage.members > 1 {
+                            tip.push_str(&group_tip(process, usage));
+                        } else if process.cpu_percent.is_none() || process.memory_bytes.is_none() {
                             tip.push_str("\n刚启动或权限受限时，暂不可用的指标显示为 —");
                         }
                         click.on_hover_text(tip);
@@ -307,6 +330,33 @@ impl ProcessPage {
             ui.ctx().request_repaint();
         }
     }
+}
+
+fn group_tip(process: &Process, usage: &Usage) -> String {
+    let mut tip = format!(
+        "\n整组共 {} 个进程，包含本进程和全部后代\n整组  读取 {}  ·  写入 {}\n本进程  CPU {}  ·  内存 {}\n本进程  读取 {}  ·  写入 {}",
+        usage.members,
+        usage.read.format(usage.members, format_rate),
+        usage.write.format(usage.members, format_rate),
+        format_cpu(process.cpu_percent),
+        format_memory(process.memory_bytes),
+        format_rate(process.read_bytes_sec),
+        format_rate(process.write_bytes_sec),
+    );
+    let counts = [
+        usage.cpu.known,
+        usage.memory.known,
+        usage.read.known,
+        usage.write.known,
+    ];
+    if counts.iter().any(|&n| n < usage.members) {
+        tip.push_str(&format!(
+            "\n有读数的进程数  CPU {}  ·  内存 {}  ·  读取 {}  ·  写入 {}\n* 仅汇总有读数的成员，— 表示暂无读数",
+            counts[0], counts[1], counts[2], counts[3],
+        ));
+    }
+    tip.push_str("\n工作集相加可能重复计算共享内存\n详情和右键操作仅针对本进程");
+    tip
 }
 
 // 窄窗口优先保留进程标识、CPU 和内存。
@@ -336,6 +386,7 @@ fn draw_metrics(
     p: &egui::Painter,
     rect: Rect,
     proc: &Process,
+    usage: &Usage,
     columns: &[(Column, f32, f32)],
     t: Theme,
 ) {
@@ -356,13 +407,15 @@ fn draw_metrics(
                 continue;
             }
             Column::Pid => proc.key.pid.to_string(),
-            Column::Cpu => format_cpu(proc.cpu_percent),
-            Column::Memory => format_memory(proc.memory_bytes),
-            Column::Read => format_rate(proc.read_bytes_sec),
-            Column::Write => format_rate(proc.write_bytes_sec),
+            Column::Cpu => usage.cpu.format(usage.members, format_cpu),
+            Column::Memory => usage.memory.format(usage.members, format_memory),
+            Column::Read => usage.read.format(usage.members, format_rate),
+            Column::Write => usage.write.format(usage.members, format_rate),
         };
         let foreground = if field == Column::Pid {
             t.muted
+        } else if usage.members > 1 {
+            t.fg
         } else {
             t.secondary
         };
@@ -372,6 +425,8 @@ fn draw_metrics(
             value,
             if field == Column::Pid {
                 FontId::monospace(12.5)
+            } else if usage.members > 1 {
+                strong(14.0)
             } else {
                 FontId::proportional(14.0)
             },

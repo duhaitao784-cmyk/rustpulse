@@ -17,6 +17,75 @@ fn tree(size: Vec2) -> Window {
 }
 
 #[test]
+fn group_totals_survive_folding_and_only_apply_in_tree_mode() {
+    for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
+        let mut w = tree(size);
+        assert!(w.visible("16.4%").is_some());
+        assert!(w.visible("20.0 MiB").is_some());
+        w.click(icons::MINUS_SQUARE);
+        assert!(w.visible("16.4%").is_some());
+        assert!(w.visible("40.0 MiB").is_some());
+
+        w.click("按组汇总");
+        assert!(w.visible("9.8%").is_some());
+        assert!(w.visible("10.0 MiB").is_some());
+        assert!(w.visible("16.4%").is_none());
+        w.click("按组汇总");
+        assert!(w.visible("16.4%").is_some());
+        w.click("进程列表");
+        assert!(w.visible("9.8%").is_some());
+        assert!(w.visible("16.4%").is_none());
+    }
+}
+
+#[test]
+fn filtered_tree_counts_and_refreshes_hidden_descendants() {
+    let mut w = tree(crate::INITIAL_SIZE);
+    w.key(Key::F, Modifiers::CTRL);
+    w.draw(vec![Event::Text("7280".into())]);
+    assert!(w.visible("Notepad.exe").is_none());
+    assert!(w.visible("共 4").is_some());
+    assert!(w.visible("共 2").is_some());
+    assert!(w.visible("6.0 KB/s").is_some());
+
+    let mut next = family();
+    next.processes[3].cpu_percent = None;
+    next.processes[3].write_bytes_sec = Some(2700.0);
+    for process in &mut next.processes {
+        process.read_bytes_sec = None;
+    }
+    w.app.update_data(Ok(next));
+    w.draw(vec![]);
+    assert!(w.visible("Notepad.exe").is_none());
+    assert!(w.visible("16.0%*").is_some());
+    assert!(w.visible("2.7 KB/s").is_some());
+    assert!(w.visible("—").is_some());
+
+    // 仅父进程命中时没有可展开的子行，仍需让用户知道该行是汇总值。
+    w.key(Key::Escape, Modifiers::NONE);
+    w.key(Key::F, Modifiers::CTRL);
+    w.draw(vec![Event::Text("12648".into())]);
+    assert!(w.visible(icons::CARET_DOWN).is_none());
+    assert!(w.visible("共 4").is_some());
+    assert!(w.visible("16.0%*").is_some());
+}
+
+#[test]
+fn grouped_parent_menu_and_details_target_the_parent_alone() {
+    let mut w = tree(crate::INITIAL_SIZE);
+    w.click("全部折叠");
+    assert!(w.visible("9.8%").is_none());
+    w.click_with("chrome.exe", PointerButton::Secondary);
+    w.draw(vec![]);
+    assert!(w.visible("PID 12648").is_some());
+    w.click("查看进程详情");
+    w.draw(vec![]);
+    assert!(w.visible("进程详情").is_some());
+    assert!(w.visible("9.8%").is_some());
+    assert!(w.visible("10.0 MiB").is_some());
+}
+
+#[test]
 fn arrows_and_bulk_controls_work_in_both_layouts() {
     for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
         let mut w = tree(size);

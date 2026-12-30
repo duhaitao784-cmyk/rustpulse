@@ -103,9 +103,8 @@ fn parents(data: &[Process], by_pid: &HashMap<u32, usize>) -> Vec<Option<usize>>
 }
 
 impl Tree {
-    /// 先按表头顺序分配到各自的兄弟列表，再以深度优先顺序生成虚拟滚动行。
-    /// 搜索时只保留命中项和到达它的路径，公共祖先只标记一次。
-    pub fn rows(&mut self, data: &[Process], order: Vec<usize>, matches: &[bool]) -> Vec<Row> {
+    /// 汇总与显示共用同一份父子关系，避免 PID 复用或断环后两者归属不一致。
+    pub fn prepare(&mut self, data: &[Process]) -> Vec<Option<usize>> {
         let by_pid: HashMap<_, _> = data
             .iter()
             .enumerate()
@@ -115,8 +114,19 @@ impl Tree {
         if let Some(search) = &mut self.search {
             search.retain_live(&by_pid, data);
         }
+        parents(data, &by_pid)
+    }
+
+    /// 先按表头顺序分配到各自的兄弟列表，再以深度优先顺序生成虚拟滚动行。
+    /// 搜索时只保留命中项和到达它的路径，公共祖先只标记一次。
+    pub fn rows(
+        &mut self,
+        data: &[Process],
+        parent: &[Option<usize>],
+        order: Vec<usize>,
+        matches: &[bool],
+    ) -> Vec<Row> {
         let active = self.active();
-        let parent = parents(data, &by_pid);
         let mut included = vec![false; data.len()];
         for (i, &matched) in matches.iter().enumerate() {
             if matched {
