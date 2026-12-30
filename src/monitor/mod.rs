@@ -1,5 +1,6 @@
 mod collector;
 mod memory;
+pub mod system;
 
 use crate::model::Snapshot;
 use collector::Collector;

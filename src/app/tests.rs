@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 mod performance;
 #[cfg(windows)]
 mod process_menu;
+mod system;
 
 // 固定的交互测试数据只在测试编译时使用，不启动后台线程。
 fn sample() -> Snapshot {
@@ -70,6 +71,12 @@ impl Window {
         let icon = eframe::icon_data::from_png_bytes(crate::ICON).unwrap();
         let mut app = RustPulse::init(&ctx, icon);
         app.update_data(Ok(sample()));
+        app.system = super::SystemPage::with_info(crate::model::system::SystemInfo {
+            collected_at: "09:25:10".into(),
+            host: Some("TEST-WORKSTATION".into()),
+            device: Some("Test hardware".into()),
+            ..Default::default()
+        });
         let mut window = Self {
             ctx,
             app,
@@ -134,6 +141,22 @@ impl Window {
         self.draw(vec![]);
     }
 
+    fn scroll_down(&mut self, pos: Pos2) {
+        self.draw(vec![
+            Event::PointerMoved(pos),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Page,
+                delta: egui::vec2(0.0, -4.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        for _ in 0..12 {
+            self.draw(vec![]);
+        }
+    }
+
     fn key(&mut self, key: Key, modifiers: Modifiers) {
         let event = |pressed| Event::Key {
             key,
@@ -170,7 +193,8 @@ fn sidebar_and_shortcuts_switch_pages_in_both_layouts() {
         assert_eq!(window.app.page, Page::Performance);
         window.click(icons::MONITOR);
         assert_eq!(window.app.page, Page::System);
-        assert!(window.visible("DESKTOP-DEMO").is_some());
+        assert!(window.visible("TEST-WORKSTATION").is_some());
+        assert!(window.visible("系统运行时间").is_some());
         window.click(icons::SUN);
         assert!(!window.app.dark);
         window.key(Key::Num1, Modifiers::CTRL);
@@ -179,7 +203,8 @@ fn sidebar_and_shortcuts_switch_pages_in_both_layouts() {
         assert_eq!(window.app.page, Page::Performance);
         window.key(Key::Num3, Modifiers::CTRL);
         assert_eq!(window.app.page, Page::System);
-        assert!(window.visible("示例数据").is_some());
+        assert!(window.visible("本机数据").is_some());
+        assert!(window.visible("示例数据").is_none());
     }
 }
 

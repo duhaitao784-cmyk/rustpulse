@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::MemoryDetails;
-use egui::{MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
+use egui::pos2;
 
 #[test]
 fn all_32_logical_processors_fit_and_selection_follows_refresh() {
@@ -36,22 +36,6 @@ fn all_32_logical_processors_fit_and_selection_follows_refresh() {
     assert!(w.visible("查看总体").is_none());
 }
 
-fn scroll_down(w: &mut Window, pos: Pos2) {
-    w.draw(vec![
-        Event::PointerMoved(pos),
-        Event::MouseWheel {
-            unit: MouseWheelUnit::Page,
-            delta: vec2(0.0, -4.0),
-            phase: TouchPhase::Move,
-            source: MouseWheelSource::Unknown,
-            modifiers: Modifiers::NONE,
-        },
-    ]);
-    for _ in 0..12 {
-        w.draw(vec![]);
-    }
-}
-
 #[test]
 fn large_cpu_grid_scrolls_without_moving_the_main_chart() {
     let mut w = Window::open(crate::INITIAL_SIZE);
@@ -61,7 +45,7 @@ fn large_cpu_grid_scrolls_without_moving_the_main_chart() {
     w.key(Key::Num2, Modifiers::CTRL);
     let first = w.visible("CPU 0").unwrap().center();
     assert!(w.visible("CPU 127").is_none());
-    scroll_down(&mut w, first);
+    w.scroll_down(first);
     assert!(w.visible("CPU 使用率").is_some());
     w.click("CPU 127");
     assert!(w.visible("CPU 127 使用率").is_some());
@@ -146,7 +130,7 @@ fn smallest_window_can_reach_the_second_chart_and_details() {
         let mut w = Window::open(crate::MIN_SIZE);
         w.key(Key::Num2, Modifiers::CTRL);
         w.click(icon);
-        scroll_down(&mut w, pos2(220.0, 148.0));
+        w.scroll_down(pos2(220.0, 148.0));
         assert!(w.visible(last).is_some(), "未能滚动到 {last}");
     }
 }

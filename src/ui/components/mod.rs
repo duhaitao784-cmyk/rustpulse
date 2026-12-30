@@ -3,8 +3,7 @@ pub use metrics::{Resource, chart, metric_cards};
 
 use super::theme::{Theme, strong};
 use egui::{
-    Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Response, Sense, StrokeKind, Ui,
-    pos2, vec2,
+    Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Response, Sense, StrokeKind, Ui, vec2,
 };
 
 pub fn row(ui: &mut Ui, height: f32) -> Rect {
@@ -40,32 +39,6 @@ pub fn page_title(ui: &mut Ui, title: &str, theme: Theme) -> (Rect, Rect) {
         theme.fg,
     );
     (rect, title_rect)
-}
-
-pub fn preview_header(ui: &mut Ui, title: &str, theme: Theme) {
-    let (rect, title_rect) = page_title(ui, title, theme);
-    let p = ui.painter();
-    let badge = Rect::from_center_size(
-        pos2(title_rect.right() + 53.0, rect.center().y + 1.0),
-        vec2(82.0, 25.0),
-    );
-    p.rect_filled(badge, 6, theme.amber.gamma_multiply(0.12));
-    icon(
-        p,
-        badge.left_center() + vec2(14.0, 0.0),
-        egui_phosphor::regular::FLASK,
-        15.0,
-        theme.amber,
-    );
-    p.text(
-        badge.right_center() - vec2(9.0, 0.0),
-        Align2::RIGHT_CENTER,
-        "示例数据",
-        FontId::proportional(12.0),
-        theme.amber,
-    );
-    ui.interact(badge, ui.make_persistent_id("sample"), Sense::hover())
-        .on_hover_text("页面展示静态示例，尚未采集此电脑的数据。");
 }
 
 pub fn format_memory(memory: Option<u64>) -> String {

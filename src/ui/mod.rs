@@ -2,7 +2,6 @@ mod components;
 mod live;
 pub use live::LiveView;
 pub mod pages;
-mod preview;
 mod pulse;
 pub mod sidebar;
 pub mod theme;
@@ -117,7 +116,7 @@ pub fn about(ctx: &egui::Context, theme: Theme) -> bool {
                         ("目标架构", std::env::consts::ARCH),
                         ("界面框架", "egui + eframe"),
                         ("进程与性能", "sysinfo · 本机采集"),
-                        ("系统信息", "静态示例"),
+                        ("系统信息", "本机硬件与系统版本"),
                     ] {
                         ui.label(RichText::new(label).size(14.0).color(theme.muted));
                         ui.label(RichText::new(value).size(15.0).color(theme.fg));

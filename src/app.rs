@@ -1,7 +1,7 @@
 use crate::monitor::{Monitor, Reading};
 use crate::ui::{
     self,
-    pages::{Page, PerformancePage, ProcessPage},
+    pages::{Page, PerformancePage, ProcessPage, SystemPage},
     theme::Theme,
 };
 
@@ -16,6 +16,7 @@ pub struct RustPulse {
     dark: bool,
     processes: ProcessPage,
     performance: PerformancePage,
+    system: SystemPage,
     show_about: bool,
 }
 
@@ -45,6 +46,7 @@ impl RustPulse {
             dark: true,
             processes: ProcessPage::default(),
             performance: PerformancePage::default(),
+            system: SystemPage::default(),
             show_about: false,
         }
     }
@@ -108,7 +110,7 @@ impl eframe::App for RustPulse {
                 }
             }
             Page::Performance => self.performance.show(ui, theme, &mut self.live),
-            Page::System => ui::pages::system_page(ui, theme),
+            Page::System => self.system.show(ui, theme),
         });
         if old != (self.page, self.dark) {
             ui.ctx().request_repaint();

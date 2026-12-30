@@ -2,13 +2,13 @@
 
 RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysinfo` 在后台每秒采集一次本机进程和资源数据，用 `egui` 和 `eframe` 显示桌面窗口。
 
-**进程管理和性能监控已接入本机数据**。系统信息页仍标有「示例数据」。采样数据只保留在本机内存中，关闭窗口后清除。进程管理页可以查看详情、定位可执行文件，也可以在确认后强制结束单个进程。
+**进程管理、性能监控和系统信息均使用本机数据。** 进程管理页可以查看详情、定位可执行文件，也可以在确认后强制结束单个进程。采样和设备配置只保留在本机内存中，关闭窗口后清除。
 
 | 页面 | 快捷键 | 可以尝试的操作 |
 | --- | --- | --- |
 | 进程管理 | `Ctrl+1` | 按 `Ctrl+F` 搜索名称或 PID，点击表头排序。右键打开操作菜单，双击查看详情。按 `Esc` 先关闭菜单或弹窗，再按一次可清除筛选。 |
 | 性能监控 | `Ctrl+2` | 查看每个逻辑处理器的负载、内存详情、磁盘读写和网络上下行曲线。 |
-| 系统信息 | `Ctrl+3` | 预览设备摘要、硬件配置和操作系统信息的示例布局。 |
+| 系统信息 | `Ctrl+3` | 查看设备型号、硬件配置、Windows 版本、上次启动时间和系统运行时间。点击「刷新配置」重新读取本机信息。 |
 
 默认打开进程管理页。点击顶部资源卡片可进入对应的性能图表，返回时保留搜索和排序。点击标题旁的「实时 · 1 秒」可暂停两个页面的显示，再点「已暂停」就能看到最新数据。暂停期间后台仍在采集，只保留最新快照。曲线会在缺少采样的时段断开。
 
@@ -35,6 +35,17 @@ RustPulse 会重新核对进程的创建时间，避免 PID 被复用时误操�
 
 磁盘和网络的两张图各自调整纵轴，悬停时会同时标出同一时刻的两项读数。比较速率大小时请看数值和单位。顶部卡片显示两个方向的合计值。第一次采样、设备刚接入或计数器重置时，尚无有效差值的方向显示为 `—`。
 
+## 系统信息
+
+按 `Ctrl+3` 首次进入时，RustPulse 会在后台读取配置。切换页面会保留结果，接入新设备后可以点击右上角的「刷新配置」。运行时间按秒更新，不受进程和性能页暂停显示的影响。
+
+- **设备与硬件** 显示计算机名、厂商和型号、处理器、物理核心数、逻辑处理器数、内存、显卡、主板、BIOS 和系统磁盘。多块显卡分别列出。鼠标悬停在被截断的长型号上可查看全文。
+- **物理内存** 分别显示已安装容量和系统可用总量。后者是性能监控页计算使用率时采用的总容量。固件及驱动预留的内存可能使两个数字不同。详见 [Windows 已安装内存查询说明](https://learn.microsoft.com/zh-cn/windows/win32/api/sysinfoapi/nf-sysinfoapi-getphysicallyinstalledsystemmemory)。
+- **操作系统** 显示 Windows 版本、版本号、内部版本及更新修订号、体系结构、系统分区、上次启动时间和当前 UTC 偏移。系统分区按 Windows 所在卷显示盘符、文件系统和分区容量。
+- **运行时间** 从本次系统启动起计算。超过一天后显示天数，后面依次为时、分、秒。上次启动时间按本机时区显示。
+
+个别硬件或驱动可能不提供某些字段，缺失值显示为 `—`，可用数据继续显示。窗口较窄时，两栏改为上下排列，可以向下滚动查看全部信息。
+
 ## 如何理解进程读数
 
 - **CPU** 按整机算力折算。例如，8 个逻辑处理器中占满 1 个的进程约为 12.5%。首次采样或新进程出现时，需要等到下一次采样才能计算 CPU 和 I/O 速率。
@@ -58,12 +69,14 @@ cargo run --locked
 - [src/app.rs](src/app.rs) 实现 `eframe::App`，协调页面状态、导航和快捷键。
 - [src/model.rs](src/model.rs) 定义进程标识、资源指标和采样快照。
 - [src/monitor/](src/monitor/) 负责后台线程、进程枚举、速率计算和最新快照交付。
+- [src/model/system.rs](src/model/system.rs) 定义设备配置。[src/monitor/system.rs](src/monitor/system.rs) 按需采集系统信息，[Windows 实现](src/monitor/system/win.rs) 补充系统版本、内存、DXGI 显卡和系统盘信息。
 - [src/actions/](src/actions/) 通过 Windows API 核对进程身份、查询可执行文件路径、定位文件和结束进程。
 - [src/ui/pages/process_page/controls.rs](src/ui/pages/process_page/controls.rs) 管理进程菜单、详情、结束确认和操作结果提示。
 - [src/ui/pages/performance_page/](src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
 - [src/ui/](src/ui/) 负责侧栏、主题、状态栏及关于弹窗，图标使用 [Phosphor Icons](assets/icons/PHOSPHOR-LICENSE.txt)。
 - [src/ui/pages/](src/ui/pages/) 分别管理三个页面，[src/ui/components/](src/ui/components/) 提供资源卡片和图表等共用组件。
-- [src/ui/live.rs](src/ui/live.rs) 管理刷新状态和最近 60 秒的资源采样。[src/ui/preview.rs](src/ui/preview.rs) 只保留系统信息页的示例。
+- [src/ui/pages/system_page.rs](src/ui/pages/system_page.rs) 管理配置刷新、设备摘要和运行时间，[details.rs](src/ui/pages/system_page/details.rs) 绘制硬件和操作系统详情。
+- [src/ui/live.rs](src/ui/live.rs) 管理刷新状态和最近 60 秒的资源采样。
 
 ## 开发检查
 

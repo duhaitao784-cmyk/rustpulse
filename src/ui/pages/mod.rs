@@ -4,7 +4,7 @@ mod system_page;
 
 pub use performance_page::PerformancePage;
 pub use process_page::ProcessPage;
-pub use system_page::system_page;
+pub use system_page::SystemPage;
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
 pub enum Page {
