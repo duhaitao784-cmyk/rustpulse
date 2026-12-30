@@ -1,19 +1,29 @@
 use crate::{
-    model::{Sample, history::LIMIT},
+    model::{Sample, alerts::Metric, history::LIMIT},
     ui::{
-        components::{Resource, format_memory, icon, panel},
-        pages::process_page::{format_cpu, process_icon},
+        components::{Resource, action, format_memory, icon, panel},
+        pages::{
+            ReplayRequest,
+            process_page::{format_cpu, process_icon},
+        },
         theme::{Theme, strong},
     },
 };
 use egui::{Align2, FontId, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 
-pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, sample: &Sample, resource: Resource) {
-    let cpu = resource == Resource::Cpu;
-    let (rows, glyph, title, summary) = if cpu {
+pub(super) fn show(
+    ui: &Ui,
+    t: Theme,
+    rect: Rect,
+    sample: &Sample,
+    metric: Metric,
+) -> Option<ReplayRequest> {
+    let cpu = metric == Metric::Cpu;
+    let (rows, resource, glyph, title, summary) = if cpu {
         (
             &sample.rankings.cpu,
+            Resource::Cpu,
             icons::CPU,
             "CPU 占用前 5",
             format!("整机  {}", format_cpu(sample.metrics.cpu_percent)),
@@ -21,6 +31,7 @@ pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, sample: &Sample, resource: Res
     } else {
         (
             &sample.rankings.memory,
+            Resource::Memory,
             icons::MEMORY,
             "内存占用前 5",
             format!(
@@ -37,20 +48,29 @@ pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, sample: &Sample, resource: Res
     let badge = Rect::from_center_size(pos2(l + 32.0, y), vec2(30.0, 30.0));
     p.rect_filled(badge, 8, color.gamma_multiply(0.14));
     icon(p, badge.center(), glyph, 19.0, color);
-    p.text(
+    let title = p.text(
         pos2(l + 57.0, y),
         Align2::LEFT_CENTER,
         title,
         strong(17.0),
         t.fg,
     );
-    p.text(
+    let summary = p.text(
         pos2(r - 18.0, y),
         Align2::RIGHT_CENTER,
         summary,
         strong(14.0),
         color,
     );
+    if summary.left() - title.right() >= 128.0 && rows.iter().any(|r| r.key.started.is_some()) {
+        p.text(
+            title.right_center() + vec2(14.0, 0.0),
+            Align2::LEFT_CENTER,
+            "单击进程查看曲线",
+            FontId::proportional(12.5),
+            t.muted,
+        );
+    }
     let head = Rect::from_min_size(rect.min + vec2(1.0, 56.0), vec2(rect.width() - 2.0, 30.0));
     p.rect_filled(head, 0, t.surface);
     let pid_x = r - 181.0;
@@ -95,20 +115,34 @@ pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, sample: &Sample, resource: Res
             FontId::proportional(14.0),
             t.muted,
         );
-        return;
+        return None;
     }
+    let mut replay = None;
     let height = body.height() / LIMIT as f32;
     for (i, process) in rows.iter().enumerate() {
         let area = Rect::from_min_size(
             body.min + vec2(0.0, height * i as f32),
             vec2(body.width(), height),
         );
-        let hover = ui.interact(
-            area,
-            ui.make_persistent_id(("review-rank", resource, i)),
-            Sense::hover(),
-        );
-        if hover.hovered() {
+        let id = ("review-rank", metric, sample.at, process.key);
+        let (response, hint) = if process.key.started.is_some() {
+            let click = action(ui, area, id);
+            if click.clicked() {
+                replay = Some(ReplayRequest {
+                    key: process.key,
+                    name: process.name.to_string(),
+                    metric,
+                    at: Some(sample.at),
+                });
+            }
+            (click, "点击查看此进程的性能历史")
+        } else {
+            (
+                ui.interact(area, ui.make_persistent_id(id), Sense::hover()),
+                "采样时未能核实启动时间，无法查看此进程的曲线",
+            )
+        };
+        if response.hovered() || response.has_focus() {
             p.rect_filled(area, 0, t.surface);
         }
         if i > 0 {
@@ -134,7 +168,7 @@ pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, sample: &Sample, resource: Res
         p.text(
             pos2(pid_x, y),
             Align2::RIGHT_CENTER,
-            process.pid,
+            process.key.pid,
             FontId::proportional(13.0),
             t.secondary,
         );
@@ -148,9 +182,10 @@ pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, sample: &Sample, resource: Res
             };
             p.text(pos2(x, y), Align2::RIGHT_CENTER, text, font, fg);
         }
-        hover.on_hover_text(format!(
-            "{}  ·  PID {}  ·  {}\nCPU  {}    内存  {}\n历史采样，仅供查看",
-            process.name, process.pid, sample.local_time, cpu_value, mem_value
+        response.on_hover_text(format!(
+            "{}  ·  PID {}  ·  {}\nCPU  {}    内存  {}\n{hint}",
+            process.name, process.key.pid, sample.local_time, cpu_value, mem_value
         ));
     }
+    replay
 }

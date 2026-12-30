@@ -13,6 +13,7 @@ use crate::ui::{
     theme::{Theme, strong},
 };
 use controls::ProcessControls;
+pub use controls::Replay;
 use egui::{Align2, FontId, Key, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 use list::{Column, ProcessList};

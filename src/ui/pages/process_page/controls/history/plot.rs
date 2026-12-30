@@ -2,7 +2,15 @@ use super::{Metric, Series};
 use crate::{model::MAX_SAMPLE_GAP, ui::theme::Theme};
 use egui::{Align2, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-pub(super) fn show(ui: &Ui, t: Theme, area: Rect, data: &Series<'_>, seconds: u64, verified: bool) {
+pub(super) fn show(
+    ui: &Ui,
+    t: Theme,
+    area: Rect,
+    data: &Series<'_>,
+    seconds: u64,
+    verified: bool,
+    mark: Option<std::time::Instant>,
+) {
     let p = ui.painter();
     let color = data.metric.color(t);
     let chart = Rect::from_min_max(
@@ -52,6 +60,8 @@ pub(super) fn show(ui: &Ui, t: Theme, area: Rect, data: &Series<'_>, seconds: u6
                 .map_or_else(|| "—".to_owned(), |s| s.time.clone())
         } else if seconds >= 600 {
             format!("{} 分钟前", age / 60)
+        } else if seconds >= 120 {
+            format!("−{}:{:02}", age / 60, age % 60)
         } else {
             format!("{age} 秒前")
         };
@@ -65,6 +75,17 @@ pub(super) fn show(ui: &Ui, t: Theme, area: Rect, data: &Series<'_>, seconds: u6
         );
     }
     data.draw(p, chart, seconds, color);
+    if let Some(mark) = mark
+        && let Some(sample) = data.samples.iter().find(|s| s.at == mark)
+    {
+        let x = chart.right() - chart.width() * data.age(sample) / seconds as f32;
+        p.vline(x, chart.y_range(), Stroke::new(1.5, t.blue));
+        if let Some(value) = data.metric.value(sample.readings) {
+            let point = pos2(x, chart.bottom() - data.fraction(value) * chart.height());
+            p.circle_filled(point, 5.5, t.panel);
+            p.circle_filled(point, 4.0, t.blue);
+        }
+    }
     if data.peak.is_none() {
         let label = if !verified {
             "无法核实进程启动时间，未记录历史"

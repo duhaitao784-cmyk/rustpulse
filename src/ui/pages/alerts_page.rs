@@ -2,7 +2,7 @@ mod editor;
 mod records;
 mod toast;
 
-use super::Page;
+use super::{Page, ReplayRequest};
 use crate::{
     model::alerts::{Alert, Leader, Metric, Report, Rules, Status},
     ui::{
@@ -22,6 +22,7 @@ pub struct AlertsPage {
     seen: u64,
     toast: Option<toast::Toast>,
     editor: Option<Editor>,
+    replay: Option<ReplayRequest>,
     filter: records::Filter,
     scroll_to_latest: bool,
     scrolled: bool,
@@ -44,6 +45,10 @@ impl AlertsPage {
 
     pub fn editing(&self) -> bool {
         self.editor.is_some()
+    }
+
+    pub fn take_replay(&mut self) -> Option<ReplayRequest> {
+        self.replay.take()
     }
 
     pub fn reveal_latest(&mut self) {

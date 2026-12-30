@@ -17,7 +17,27 @@ fn process(pid: u32, cpu_percent: Option<f32>, memory_bytes: Option<u64>) -> Pro
 }
 
 fn pids(list: &[RankedProcess]) -> Vec<u32> {
-    list.iter().map(|p| p.pid).collect()
+    list.iter().map(|p| p.key.pid).collect()
+}
+
+#[test]
+fn rankings_preserve_exact_identity_across_pid_reuse_and_unverified_samples() {
+    let mut data = [process(42, Some(50.0), Some(8192))];
+    let unknown = Rankings::capture(&data);
+    let start = std::time::SystemTime::UNIX_EPOCH;
+    data[0].key.started = Some(start);
+    let original = Rankings::capture(&data);
+    data[0].key.started = Some(start + Duration::from_nanos(100));
+    let reused = Rankings::capture(&data);
+    for (cpu, memory, started) in [
+        (unknown.cpu, unknown.memory, None),
+        (original.cpu, original.memory, Some(start)),
+        (reused.cpu, reused.memory, data[0].key.started),
+    ] {
+        let expected = ProcessKey { pid: 42, started };
+        assert_eq!(cpu[0].key, expected);
+        assert_eq!(memory[0].key, expected);
+    }
 }
 
 #[test]

@@ -111,6 +111,7 @@ impl LifecyclePage {
             if scrolled && self.hold.is_none() && self.report.error.is_none() {
                 self.hold = Some(super::Hold {
                     at: now,
+                    until: std::time::Instant::now(),
                     scrolling: true,
                     latest: None,
                 });
@@ -131,7 +132,7 @@ impl LifecyclePage {
         } else if narrow {
             "最近活动优先 · 单击查看详情"
         } else {
-            "最近活动优先   ·   单击查看详情与父进程   ·   仅保留本次运行记录"
+            "最近活动优先   ·   单击查看详情、父进程与性能历史   ·   仅保留本次运行记录"
         };
         let color = if self.report.error.is_some() {
             t.amber

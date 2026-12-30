@@ -1,7 +1,9 @@
 //! 一条记录对应一个进程实例。搜索、筛选和查看详情都只读取本次运行的历史。
 mod details;
+mod resources;
 mod table;
 
+use super::ReplayRequest;
 use crate::{
     model::lifecycle::{Record, Report},
     ui::{
@@ -61,16 +63,27 @@ pub struct LifecyclePage {
     // 保存原实例的快照。即使记录滚出历史，打开的详情也不会跳到同号新进程。
     trail: Vec<Arc<Record>>,
     copied: Option<std::time::Instant>,
+    replay: Option<ReplayRequest>,
+    resources: resources::Resources,
 }
 
 // 浏览历史时保留屏幕上的一份快照。后台仍逐次跟踪，界面只需暂存最新一份报告。
 struct Hold {
     at: SystemTime,
+    until: std::time::Instant,
     scrolling: bool,
     latest: Option<Report>,
 }
 
 impl LifecyclePage {
+    pub fn take_replay(&mut self) -> Option<ReplayRequest> {
+        self.replay.take()
+    }
+
+    pub fn cutoff(&self) -> Option<std::time::Instant> {
+        self.hold.as_ref().map(|h| h.until)
+    }
+
     pub fn details_open(&self) -> bool {
         !self.trail.is_empty()
     }
@@ -139,10 +152,10 @@ impl LifecyclePage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, t: Theme, shortcuts: bool) {
+    pub fn show(&mut self, ui: &mut Ui, t: Theme, live: &crate::ui::LiveView, unobscured: bool) {
         let compact = ui.available_height() < 460.0;
         let gap = if compact { 6.0 } else { 16.0 };
-        let mut changed = self.header(ui, t, shortcuts && !self.details_open());
+        let mut changed = self.header(ui, t, unobscured && !self.details_open());
         ui.add_space(gap);
         changed |= self.filters(ui, t, compact);
         if changed {
@@ -155,8 +168,8 @@ impl LifecyclePage {
         }
         ui.add_space(gap);
         self.table(ui, t);
-        if self.details_open() {
-            self.details(ui.ctx(), t);
+        if self.details_open() && unobscured {
+            self.details(ui.ctx(), t, live);
         }
     }
 
@@ -215,6 +228,7 @@ impl LifecyclePage {
                 } else {
                     self.hold = Some(Hold {
                         at: SystemTime::now(),
+                        until: std::time::Instant::now(),
                         scrolling: false,
                         latest: None,
                     });

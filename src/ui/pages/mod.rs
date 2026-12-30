@@ -11,8 +11,16 @@ pub use daily_page::DailyPage;
 pub use lifecycle_page::LifecyclePage;
 pub use network_page::NetworkPage;
 pub use performance_page::PerformancePage;
-pub use process_page::ProcessPage;
+pub use process_page::{ProcessPage, Replay};
 pub use system_page::SystemPage;
+
+/// 各个页面只传递原采样的身份和定位点，回溯不查找或操作当前同号进程。
+pub struct ReplayRequest {
+    pub key: crate::model::ProcessKey,
+    pub name: String,
+    pub metric: crate::model::alerts::Metric,
+    pub at: Option<std::time::Instant>,
+}
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
 pub enum Page {

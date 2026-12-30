@@ -176,6 +176,12 @@ fn real_child_times_and_parent_match_windows() {
     let captured = record.parent.as_ref().unwrap();
     assert_eq!(captured.pid, std::process::id());
     assert_eq!(captured.instance.as_ref().unwrap().0, parent.id);
+    // 独立的性能采集器只在进程存活时采样，直到子进程退出后才用追踪记录回查。
+    let sample = super::super::collector::Collector::new()
+        .unwrap()
+        .sample()
+        .unwrap()
+        .sample;
     // 只关闭专用测试进程的输入管道，让它自行正常退出。
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
@@ -208,6 +214,11 @@ fn real_child_times_and_parent_match_windows() {
     );
     assert!(ended.exited.unwrap().exact);
     assert_eq!(ended.exited.unwrap().at, expected);
+    let readings = sample
+        .process_history
+        .get(ended.key())
+        .expect("退出记录应能匹配到原实例的采样");
+    assert!(readings.memory_bytes.is_some());
     assert_eq!(ended.parent.as_ref().unwrap().pid, parent.pid);
     assert!(record.exited.is_none());
     assert_eq!(last.rows.iter().filter(|p| p.id == record.id).count(), 1);

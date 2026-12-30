@@ -1,6 +1,45 @@
 //! 每帧只保存可核实的进程实例和四项读数，时间与淘汰规则沿用所属的 Sample。
-use super::{Process, ProcessKey};
-use std::time::SystemTime;
+pub mod summary;
+
+use super::{Process, ProcessKey, Sample};
+use std::{
+    collections::VecDeque,
+    time::{Instant, SystemTime},
+};
+
+#[derive(Debug)]
+pub struct SamplePoint {
+    pub at: Instant,
+    pub time: String,
+    pub readings: Readings,
+}
+
+/// 只查找原实例。调用方可以从已检查的最后一帧继续，避免悬停期间反复扫描。
+pub fn points(
+    history: &VecDeque<Sample>,
+    key: ProcessKey,
+    after: Option<Instant>,
+) -> impl Iterator<Item = SamplePoint> + '_ {
+    let start = history.partition_point(|s| Some(s.at) <= after);
+    history.range(start..).filter_map(move |sample| {
+        Some(SamplePoint {
+            readings: sample.process_history.get(key)?,
+            at: sample.at,
+            time: sample.local_time.clone(),
+        })
+    })
+}
+
+/// 追踪详情和只读曲线用同一份时间边界，定格之后到达的读数不进入这个快照。
+pub fn snapshot(
+    history: &VecDeque<Sample>,
+    key: ProcessKey,
+    until: Option<Instant>,
+) -> Vec<SamplePoint> {
+    points(history, key, None)
+        .take_while(|s| until.is_none_or(|end| s.at <= end))
+        .collect()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Readings {
@@ -95,7 +134,7 @@ mod tests {
                 .cpu
                 .iter()
                 .chain(&ranks.memory)
-                .all(|p| p.pid != original.pid)
+                .all(|p| p.key != original)
         );
         let frame = Frame::capture(&data);
         let replacement = data.last_mut().unwrap();

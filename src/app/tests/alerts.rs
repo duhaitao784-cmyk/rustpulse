@@ -2,6 +2,7 @@ use super::*;
 use crate::model::{
     alerts::{Alert, Metric, Report, Rules, Status},
     history::{Rankings, WINDOW},
+    process_history::Frame,
 };
 
 fn memory_event(w: &mut Window) -> Alert {
@@ -9,6 +10,7 @@ fn memory_event(w: &mut Window) -> Alert {
     data.sample.local_time = "09:25:41".into();
     data.processes[0].memory_bytes = Some(3 << 30);
     data.sample.rankings = Rankings::capture(&data.processes);
+    data.sample.process_history = Frame::capture(&data.processes);
     let process = &data.processes[0];
     let event = Alert {
         id: 1,
@@ -91,6 +93,88 @@ fn paused_view_gets_a_toast_and_review_opens_the_exact_memory_sample() {
     }
     w.key(Key::Escape, Modifiers::NONE);
     assert!(!w.app.performance.reviewing());
+}
+
+#[test]
+fn clicking_an_exited_alert_replays_only_the_original_process_and_returns_to_the_filter() {
+    for size in [crate::MIN_SIZE, crate::INITIAL_SIZE] {
+        let mut w = Window::open(size);
+        let mut event = memory_event(&mut w);
+        event.status = Status::Exited;
+        let mut newer = sample();
+        newer.sample.at = event.triggered + Duration::from_secs(1);
+        newer.processes[0].key.started = event.key.started.map(|at| at + Duration::from_nanos(100));
+        newer.processes[0].memory_bytes = Some(9 << 30);
+        newer.sample.process_history = Frame::capture(&newer.processes);
+        w.app.update_data(Ok(newer));
+        w.app.live.paused = true;
+        report(&mut w, &event, Duration::from_secs(1));
+        w.key(Key::Num5, Modifiers::CTRL);
+        w.click("已结束");
+        w.click("chrome.exe");
+        w.draw(vec![]);
+        assert!(!w.app.live.paused);
+        for label in [
+            "进程回溯",
+            "内存工作集",
+            "峰值  3.00 GiB",
+            "选中时刻  09:25:41  ·  内存  3.00 GiB",
+        ] {
+            assert!(w.visible(label).is_some(), "{label}");
+        }
+        assert!(w.visible("峰值  9.00 GiB").is_none());
+        assert!(w.visible("进程详情").is_none());
+        w.key(Key::Escape, Modifiers::NONE);
+        assert_eq!(w.app.page, Page::Alerts);
+        assert!(w.visible("进程回溯").is_none());
+        assert!(w.visible("回溯").is_some());
+        event.status = Status::Active;
+        report(&mut w, &event, Duration::from_secs(2));
+        assert!(w.visible("暂无已结束的提醒").is_some());
+    }
+}
+
+#[test]
+fn an_expired_trigger_can_still_open_the_process_samples_that_remain() {
+    let mut w = Window::open(crate::MIN_SIZE);
+    let event = memory_event(&mut w);
+    let elapsed = WINDOW + Duration::from_secs(1);
+    let mut newer = sample();
+    newer.sample.at = event.triggered + elapsed;
+    newer.sample.local_time = "09:35:42".into();
+    newer.processes[0].memory_bytes = Some(4 << 30);
+    newer.sample.process_history = Frame::capture(&newer.processes);
+    w.app.update_data(Ok(newer));
+    report(&mut w, &event, elapsed);
+    w.key(Key::Num5, Modifiers::CTRL);
+    assert!(w.visible("已过期").is_some());
+    assert!(w.visible("回溯").is_none());
+    w.click("chrome.exe");
+    w.draw(vec![]);
+    assert!(w.visible("原时刻已过期或缺少采样，显示现有读数").is_some());
+    assert!(w.visible("峰值  4.00 GiB").is_some());
+}
+
+#[test]
+fn incoming_alerts_stay_unread_while_reviewing_a_process() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    let mut event = memory_event(&mut w);
+    report(&mut w, &event, Duration::ZERO);
+    w.key(Key::Num5, Modifiers::CTRL);
+    w.click("chrome.exe");
+    w.draw(vec![]);
+    assert!(w.visible("进程回溯").is_some());
+    event.id += 1;
+    event.name = "other.exe".into();
+    event.key.pid += 1;
+    report(&mut w, &event, Duration::from_secs(1));
+    assert_eq!(w.app.alerts.unread(), 1);
+    assert!(w.visible("查看提醒").is_none());
+    assert!(w.visible("chrome.exe").is_some());
+    w.click("关闭");
+    w.draw(vec![]);
+    assert_eq!(w.app.alerts.unread(), 0);
+    assert!(w.visible("other.exe").is_some());
 }
 
 #[test]

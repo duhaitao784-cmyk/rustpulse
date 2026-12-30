@@ -1,6 +1,7 @@
 mod dialogs;
 mod history;
 mod menu;
+pub use history::Replay;
 
 use crate::{
     actions::{self, Access, Action, ActionError},

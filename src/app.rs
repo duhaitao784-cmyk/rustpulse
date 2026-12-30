@@ -3,7 +3,7 @@ use crate::ui::{
     self,
     pages::{
         AlertsPage, DailyPage, LifecyclePage, NetworkPage, Page, PerformancePage, ProcessPage,
-        SystemPage,
+        Replay, SystemPage,
     },
     theme::Theme,
 };
@@ -25,6 +25,7 @@ pub struct RustPulse {
     system: SystemPage,
     alerts: AlertsPage,
     lifecycle: LifecyclePage,
+    replay: Option<Replay>,
     daily: DailyPage,
     show_about: bool,
     #[cfg(windows)]
@@ -69,6 +70,7 @@ impl RustPulse {
             system: SystemPage::default(),
             alerts: AlertsPage::default(),
             lifecycle: LifecyclePage::default(),
+            replay: None,
             daily: DailyPage::default(),
             show_about: false,
             #[cfg(windows)]
@@ -171,6 +173,7 @@ impl eframe::App for RustPulse {
         }
         let old = (self.page, self.collapsed);
         if !self.show_about
+            && self.replay.is_none()
             && !self.processes.blocks_shortcuts()
             && !self.alerts.editing()
             && !self.lifecycle.details_open()
@@ -214,6 +217,7 @@ impl eframe::App for RustPulse {
             self.page,
             self.page == Page::Performance && self.performance.reviewing(),
         );
+        let unobscured = !self.show_about && self.replay.is_none();
         ui::content(ui, theme, view_id, |ui| match self.page {
             Page::Processes => {
                 if let Some(resource) =
@@ -224,11 +228,9 @@ impl eframe::App for RustPulse {
                     self.page = Page::Performance;
                 }
             }
-            Page::Performance => self
-                .performance
-                .show(ui, theme, &mut self.live, !self.show_about),
+            Page::Performance => self.performance.show(ui, theme, &mut self.live, unobscured),
             Page::System => self.system.show(ui, theme),
-            Page::Lifecycle => self.lifecycle.show(ui, theme, !self.show_about),
+            Page::Lifecycle => self.lifecycle.show(ui, theme, &self.live, unobscured),
             Page::Daily => {
                 if let Some(enable) = self.daily.show(ui, theme, !self.show_about)
                     && let Some(monitor) = &self.monitor
@@ -238,8 +240,7 @@ impl eframe::App for RustPulse {
             }
             Page::Alerts => {
                 if let Some((metric, at)) =
-                    self.alerts
-                        .show(ui, theme, self.live.paused, !self.show_about)
+                    self.alerts.show(ui, theme, self.live.paused, unobscured)
                 {
                     self.review_alert(metric, at);
                 }
@@ -252,6 +253,31 @@ impl eframe::App for RustPulse {
                 !self.show_about,
             ),
         });
+        let request = match self.page {
+            Page::Alerts => self.alerts.take_replay(),
+            Page::Performance => self.performance.take_replay(),
+            Page::Lifecycle => self.lifecycle.take_replay(),
+            _ => None,
+        };
+        if let Some(request) = request {
+            // 提醒和追踪独立于性能暂停。进入回溯时补齐后台采样，整机排行则保留原定格时刻。
+            if self.page != Page::Performance && self.live.paused {
+                self.live.paused = false;
+                self.poll_data();
+            }
+            let until = if self.page == Page::Lifecycle {
+                self.lifecycle.cutoff()
+            } else {
+                None
+            };
+            self.replay = Some(Replay::new(request, &self.live, until));
+            ui.ctx().request_repaint();
+        } else if let Some(replay) = &mut self.replay
+            && replay.show(ui.ctx(), theme)
+        {
+            self.replay = None;
+            ui.ctx().request_repaint();
+        }
         if old != (self.page, self.collapsed) {
             ui.ctx().request_repaint();
         }
@@ -282,6 +308,7 @@ impl eframe::App for RustPulse {
             }
         }
         if !self.show_about
+            && self.replay.is_none()
             && !self.alerts.editing()
             && !self.lifecycle.details_open()
             && !self.daily.modal_open()

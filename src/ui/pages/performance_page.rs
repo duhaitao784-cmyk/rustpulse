@@ -4,7 +4,7 @@ mod plot;
 mod review;
 mod transfer;
 
-use super::Page;
+use super::{Page, ReplayRequest};
 use crate::ui::{
     LiveView,
     components::{Resource, action, format_memory, metric_cards, panel, row},
@@ -42,6 +42,10 @@ impl PerformancePage {
 
     pub fn reviewing(&self) -> bool {
         self.review.is_some()
+    }
+
+    pub fn take_replay(&mut self) -> Option<ReplayRequest> {
+        self.review.as_mut()?.replay.take()
     }
 
     pub fn review_alert(&mut self, metric: crate::model::alerts::Metric, at: Instant) {

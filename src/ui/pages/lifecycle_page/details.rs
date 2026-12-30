@@ -32,7 +32,7 @@ fn fields(r: &Record, now: SystemTime) -> [(&'static str, String); 6] {
 }
 
 impl LifecyclePage {
-    pub(super) fn details(&mut self, ctx: &Context, t: Theme) {
+    pub(super) fn details(&mut self, ctx: &Context, t: Theme, live: &crate::ui::LiveView) {
         let Some(record) = self.trail.last().cloned() else {
             return;
         };
@@ -43,7 +43,9 @@ impl LifecyclePage {
             .and_then(|(id, _)| self.report.rows.iter().find(|r| r.id == *id))
             .filter(|r| !self.trail.iter().any(|old| old.id == r.id))
             .cloned();
-        let compact = ctx.content_rect().height() < 480.0;
+        let compact = ctx.content_rect().height() < 540.0;
+        let key = record.key();
+        self.resources.update(live, key, self.cutoff());
         let values = fields(&record, self.at());
         let source = self.hold.as_ref().map_or_else(
             || "进程生命周期".into(),
@@ -51,9 +53,9 @@ impl LifecyclePage {
         );
         let dismiss =
             modal(ctx, t, "lifecycle-details", if compact { 14 } else { 22 }).show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 72.0).min(488.0));
+                ui.set_width((ctx.content_rect().width() - 72.0).min(576.0));
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                let title = row(ui, if compact { 52.0 } else { 68.0 });
+                let title = row(ui, if compact { 49.0 } else { 68.0 });
                 let p = ui.painter();
                 let at = title.left_center() - vec2(0.0, 3.0);
                 let logo = at + vec2(19.0, 0.0);
@@ -83,7 +85,7 @@ impl LifecyclePage {
                 p.hline(title.x_range(), title.bottom(), t.border());
                 ui.add_space(if compact { 3.0 } else { 8.0 });
                 for (label, value) in &values {
-                    let cell = row(ui, if compact { 29.0 } else { 39.0 });
+                    let cell = row(ui, if compact { 22.0 } else { 35.0 });
                     let p = ui.painter();
                     p.text(
                         cell.left_center(),
@@ -151,6 +153,15 @@ impl LifecyclePage {
                         }
                     }
                 }
+                ui.add_space(if compact { 3.0 } else { 8.0 });
+                if self.resources.show(ui, t, &record, live.paused, compact) {
+                    self.replay = Some(super::ReplayRequest {
+                        key,
+                        name: record.name.to_string(),
+                        metric: crate::model::alerts::Metric::Cpu,
+                        at: None,
+                    });
+                }
                 ui.add_space(if compact { 6.0 } else { 14.0 });
                 let buttons = row(ui, 36.0);
                 if self.trail.len() > 1
@@ -187,6 +198,7 @@ impl LifecyclePage {
                     for (label, value) in values {
                         text.push_str(&format!("\n{label}  {value}"));
                     }
+                    self.resources.append_to(&mut text);
                     ctx.copy_text(text);
                     self.copied = Some(Instant::now());
                 }
@@ -195,6 +207,7 @@ impl LifecyclePage {
         if dismiss.inner || dismiss.should_close() {
             self.trail.clear();
             self.copied = None;
+            self.resources = Default::default();
         }
     }
 }

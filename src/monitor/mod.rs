@@ -265,7 +265,7 @@ mod tests {
             let actual = snapshot
                 .processes
                 .iter()
-                .find(|p| p.key.pid == row.pid)
+                .find(|p| p.key == row.key)
                 .unwrap();
             assert_eq!(row.name.as_ref(), actual.name);
             assert_eq!(row.cpu_percent, actual.cpu_percent);

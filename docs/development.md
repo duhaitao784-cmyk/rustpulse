@@ -66,6 +66,7 @@ git config --local push.followTags true
 - [src/model.rs](../src/model.rs) 定义进程标识、资源指标和采样快照。
 - [src/model/history.rs](../src/model/history.rs) 分别选出 CPU 和内存占用前 5 名，并按单调时钟淘汰过期记录。
 - [src/model/process_history.rs](../src/model/process_history.rs) 在同一帧中保存可核实进程的四项读数，按 PID 和完整启动时间排序查找。与整机曲线共用采样时间、暂停补齐和 10 分钟淘汰规则。
+- [summary.rs](../src/model/process_history/summary.rs) 汇总单个实例的有效读数，按连续采样的实际间隔估算读写总量。[resources.rs](../src/ui/pages/lifecycle_page/resources.rs) 为当前查看的追踪记录缓存摘要，身份或缓存边界变化时重新计算。
 - [src/model/alerts.rs](../src/model/alerts.rs) 定义规则和记录。[src/monitor/alerts.rs](../src/monitor/alerts.rs) 在合并采样之前，按进程实例和资源检测连续超标、恢复和退出。
 - [src/desktop/win.rs](../src/desktop/win.rs) 在独立线程发送 Windows 后台提醒。[src/settings.rs](../src/settings.rs) 读取、校验和保存提醒规则。
 - [src/monitor/](../src/monitor/) 负责后台线程、进程枚举、速率计算和采样交付。窗口来不及刷新时，后台仅保留一份完整快照和最近 10 分钟的性能记录。
@@ -75,6 +76,7 @@ git config --local push.followTags true
 - [src/ui/pages/process_page/list.rs](../src/ui/pages/process_page/list.rs) 管理视图、排序和筛选。[tree.rs](../src/ui/pages/process_page/tree.rs) 处理父子关系和折叠状态。[usage.rs](../src/ui/pages/process_page/usage.rs) 在筛选前沿同一份父链从叶子向上汇总资源，显示和排序共用结果，保留原始进程读数。[name.rs](../src/ui/pages/process_page/name.rs) 绘制分支连线、箭头、名称和成员数。
 - [src/ui/pages/process_page/controls.rs](../src/ui/pages/process_page/controls.rs) 管理进程菜单、详情、结束确认和操作结果提示。
 - [controls/history.rs](../src/ui/pages/process_page/controls/history.rs) 为选中的进程回填历史并追加新采样。[series.rs](../src/ui/pages/process_page/controls/history/series.rs) 计算统计值和纵轴范围，[plot.rs](../src/ui/pages/process_page/controls/history/plot.rs) 绘制主图并按时间匹配悬停读数。
+- [replay.rs](../src/ui/pages/process_page/controls/history/replay.rs) 从追踪、提醒或整机回溯排行打开只读快照，按原进程标识提取曲线并标注选中时刻。历史入口不查询当前 PID 的操作权限。
 - [src/ui/pages/performance_page/](../src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
 - [src/ui/pages/performance_page/review.rs](../src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](../src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](../src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。
 - [src/ui/](../src/ui/) 负责侧栏、主题、状态栏及关于弹窗。

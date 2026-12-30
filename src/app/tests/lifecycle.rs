@@ -151,12 +151,182 @@ fn unknown_start_and_estimated_exit_are_explicit_even_after_a_failed_scan() {
     w.click("worker.exe");
     w.draw(vec![]);
     assert!(w.visible("查看父进程").is_none());
+    assert!(w.visible("无法核实启动时间，未记录性能历史").is_some());
+    assert!(w.visible("查看性能历史").is_none());
     w.click("复制记录");
     let text = w.copied.unwrap();
     assert!(text.contains("启动时间  未知"));
     assert!(text.contains("退出时间  约 "));
     assert!(text.contains("运行时长  —"));
     assert!(text.contains("PID 321  ·  名称未确认"));
+}
+
+fn frame(key: ProcessKey, start: Instant, second: u64, load: Option<f32>) -> Sample {
+    let mut data = sample();
+    let p = &mut data.processes[0];
+    p.key = key;
+    p.name = "worker.exe".into();
+    p.cpu_percent = load;
+    p.memory_bytes = Some(128 << 20);
+    p.read_bytes_sec = Some(4096.0);
+    p.write_bytes_sec = Some(0.0);
+    data.sample.at = start + Duration::from_secs(second);
+    data.sample.local_time = format!("12:{:02}:{:02}", second / 60, second % 60);
+    data.sample.process_history = crate::model::process_history::Frame::capture(&data.processes);
+    data.sample
+}
+
+#[test]
+fn exited_instance_without_a_preopened_window_has_a_summary_and_read_only_history() {
+    for size in [crate::MIN_SIZE, crate::INITIAL_SIZE] {
+        let mut w = Window::open(size);
+        let report = session(true);
+        let key = report.rows[3].key();
+        let reused = ProcessKey {
+            started: key.started.map(|v| v + Duration::from_nanos(100)),
+            ..key
+        };
+        let start = Instant::now();
+        for (second, load) in [
+            (0, None),
+            (1, Some(20.0)),
+            (2, Some(60.0)),
+            (12, Some(10.0)),
+        ] {
+            w.app.live.push(frame(key, start, second, load));
+        }
+        w.app.live.push(frame(reused, start, 13, Some(99.0)));
+        w.app.lifecycle.update(report);
+        w.key(Key::Num6, Modifiers::CTRL);
+        w.click("已退出");
+        w.click("worker.exe");
+        w.draw(vec![]);
+        for label in [
+            "采样区间  12:00:00 – 12:00:12  ·  4 次",
+            "60.0%",
+            "30.0%",
+            "128.0 MiB",
+            "≈8.0 KiB",
+            "0 B",
+        ] {
+            assert!(w.visible(label).is_some(), "{label}");
+        }
+        w.click("复制记录");
+        let text = w.copied.as_deref().unwrap();
+        assert!(text.contains("累计读取  ≈8.0 KiB") && text.contains("CPU 峰值  60.0%"));
+        w.click("查看性能历史");
+        w.draw(vec![]);
+        for label in [
+            "进程回溯",
+            "只读快照",
+            "峰值  60.0%",
+            "平均  30.0%",
+            "15 秒前",
+        ] {
+            assert!(w.visible(label).is_some(), "{label}");
+        }
+        assert!(w.visible("进程详情").is_none());
+        assert!(w.visible("结束进程").is_none());
+        w.key(Key::Num1, Modifiers::CTRL);
+        assert_eq!(w.app.page, Page::Lifecycle);
+        w.click("读取 I/O");
+        assert!(w.visible("峰值  4.1 KB/s").is_some());
+        w.key(Key::Escape, Modifiers::NONE);
+        w.draw(vec![]);
+        assert!(w.visible("查看性能历史").is_some());
+        w.click("查看父进程");
+        assert!(w.visible("查看性能历史").is_none());
+        w.click("返回子进程");
+        assert!(w.visible("查看性能历史").is_some());
+        w.click("关闭");
+        assert!(!w.app.lifecycle.details_open());
+        assert!(w.visible("reused.exe").is_none());
+    }
+}
+
+#[test]
+fn a_single_memory_sample_survives_expiry_in_the_open_replay_but_not_on_reopen() {
+    let mut w = Window::open(crate::MIN_SIZE);
+    let mut report = session(true);
+    let record = Arc::make_mut(&mut report.rows[3]);
+    let exit = SystemTime::now() - Duration::from_secs(601);
+    record.exited.as_mut().unwrap().at = exit;
+    record.started = Some(exit - Duration::from_millis(800));
+    let key = record.key();
+    let start = Instant::now();
+    let mut other = key;
+    other.pid += 1;
+    w.app.live.push(frame(key, start, 0, None));
+    w.app.live.push(frame(other, start, 600, Some(30.0)));
+    w.app.lifecycle.update(report);
+    w.key(Key::Num6, Modifiers::CTRL);
+    search(&mut w, "654");
+    w.click("worker.exe");
+    w.draw(vec![]);
+    w.click("查看性能历史");
+    w.draw(vec![]);
+    w.app.live.push(frame(other, start, 601, Some(60.0)));
+    w.draw(vec![]);
+    assert!(w.visible("内存工作集").is_some());
+    assert!(w.visible("峰值  128.0 MiB").is_some());
+    w.click("关闭");
+    w.draw(vec![]);
+    assert!(w.visible("查看性能历史").is_none());
+    assert!(
+        w.visible("性能历史已过期，仅保留最近 10 分钟的采样")
+            .is_some()
+    );
+    assert!(w.app.lifecycle.details_open());
+    w.click("复制记录");
+    assert!(!w.copied.as_ref().unwrap().contains("采样区间"));
+}
+
+#[test]
+fn unsampled_short_lifetime_is_distinct_from_an_expired_curve() {
+    let mut w = Window::open(crate::MIN_SIZE);
+    let mut report = session(true);
+    let child = Arc::make_mut(&mut report.rows[3]);
+    child.exited.as_mut().unwrap().at = SystemTime::now();
+    child.started = Some(SystemTime::now() - Duration::from_millis(20));
+    w.app.lifecycle.update(report);
+    w.key(Key::Num6, Modifiers::CTRL);
+    search(&mut w, "654");
+    w.click("worker.exe");
+    w.draw(vec![]);
+    assert!(
+        w.visible("未采到性能数据，进程可能在两次采样之间退出")
+            .is_some()
+    );
+    assert!(w.visible("查看性能历史").is_none());
+}
+
+#[test]
+fn paused_tracking_replay_respects_the_held_time_and_restores_navigation() {
+    let mut w = Window::open(crate::MIN_SIZE);
+    let report = session(false);
+    let key = report.rows[3].key();
+    let start = Instant::now();
+    w.app.live.push(frame(key, start, 0, Some(25.0)));
+    w.app.lifecycle.update(report);
+    w.app.live.paused = true;
+    w.key(Key::Num6, Modifiers::CTRL);
+    w.click("追踪中");
+    w.app.live.push(frame(key, start, 50, Some(75.0)));
+    search(&mut w, "654");
+    w.click("worker.exe");
+    w.draw(vec![]);
+    assert!(w.app.live.paused);
+    w.click("恢复并查看");
+    w.draw(vec![]);
+    assert!(!w.app.live.paused);
+    assert!(w.visible("峰值  25.0%").is_some());
+    w.click("关闭");
+    w.draw(vec![]);
+    w.click("关闭");
+    w.click("已定格");
+    w.click("worker.exe");
+    w.draw(vec![]);
+    assert!(w.visible("75.0%").is_some());
 }
 
 #[test]

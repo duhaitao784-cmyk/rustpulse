@@ -4,7 +4,7 @@ use crate::{
     ui::{
         brand::Symbol,
         components::{action, icon, panel, row, segment},
-        pages::{Page, process_page::process_icon},
+        pages::{Page, ReplayRequest, process_page::process_icon},
         theme::strong,
     },
 };
@@ -18,6 +18,11 @@ pub(super) enum Filter {
     All,
     Active,
     Finished,
+}
+
+enum Review {
+    Process,
+    System,
 }
 
 impl Filter {
@@ -114,12 +119,14 @@ impl AlertsPage {
             area.max - vec2(1.0, footer_height),
         );
         p.hline(l..=r, body.bottom(), t.border());
-        let footer = if paused {
-            "检测仍在继续，回溯时将恢复实时刷新"
-        } else if narrow {
+        let footer = if entries.is_empty() {
             "保留本次运行中最近 100 条已结束的提醒"
+        } else if paused {
+            "点击记录看进程，点击「回溯」看整机。两者都会恢复刷新"
+        } else if narrow {
+            "点击记录查看进程曲线，点击「回溯」查看整机曲线"
         } else {
-            "同一次持续超标只提醒一次。已结束的提醒保留最近 100 条，退出后清除。"
+            "点击记录查看进程曲线，点击「回溯」查看触发时的整机曲线。保留最近 100 条已结束的提醒。"
         };
         icon(
             p,
@@ -198,7 +205,7 @@ impl AlertsPage {
                 (right - 304.0, "峰值"),
                 (right - 206.0, "持续时间"),
                 (right - 120.0, "状态"),
-                (right - 46.0, "历史"),
+                (right - 46.0, "整机回溯"),
             ] {
                 p.text(
                     pos2(x, head.center().y),
@@ -232,8 +239,17 @@ impl AlertsPage {
                     let event = entries[i];
                     let rect = row(ui, height);
                     let available = end.saturating_duration_since(event.triggered) <= WINDOW;
-                    if draw_event(ui, t, rect, event, narrow, available) {
-                        open = Some((event.metric, event.triggered));
+                    match draw_event(ui, t, rect, event, narrow, available) {
+                        Some(Review::Process) => {
+                            self.replay = Some(ReplayRequest {
+                                key: event.key,
+                                name: event.name.to_string(),
+                                metric: event.metric,
+                                at: Some(event.triggered),
+                            });
+                        }
+                        Some(Review::System) => open = Some((event.metric, event.triggered)),
+                        None => {}
                     }
                 }
             });
@@ -252,7 +268,14 @@ pub(super) fn status(t: Theme, state: Status) -> (&'static str, Color32) {
     }
 }
 
-fn draw_event(ui: &Ui, t: Theme, rect: Rect, event: &Alert, narrow: bool, available: bool) -> bool {
+fn draw_event(
+    ui: &Ui,
+    t: Theme,
+    rect: Rect,
+    event: &Alert,
+    narrow: bool,
+    available: bool,
+) -> Option<Review> {
     let p = ui.painter();
     let l = rect.left() + 18.0;
     let r = rect.right();
@@ -263,12 +286,12 @@ fn draw_event(ui: &Ui, t: Theme, rect: Rect, event: &Alert, narrow: bool, availa
     let peak = metric.display(event.peak);
     let threshold = metric.threshold(event.limit);
     let duration = duration_label(event.duration);
-    let hover = ui.interact(
+    let record = action(
+        ui,
         Rect::from_min_max(rect.min, rect.max - vec2(83.0, 0.0)),
-        ui.make_persistent_id(("alert-event", event.id)),
-        egui::Sense::hover(),
+        ("alert-event", event.id),
     );
-    if hover.hovered() {
+    if record.hovered() || record.has_focus() {
         p.rect_filled(rect, 0, t.surface);
     }
     let delivery = match event.notification.get() {
@@ -278,8 +301,9 @@ fn draw_event(ui: &Ui, t: Theme, rect: Rect, event: &Alert, narrow: bool, availa
         Some(NotificationResult::Failed) => "\n未能提交后台通知，提醒记录已保留。",
         None => "",
     };
-    hover.on_hover_text(format!(
-        "{}  ·  PID {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}{delivery}",
+    let replay = record.clicked().then_some(Review::Process);
+    record.on_hover_text(format!(
+        "{}  ·  PID {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}{delivery}\n点击查看此进程最近 10 分钟内的性能历史",
         event.name,
         event.key.pid,
         event.time,
@@ -387,6 +411,12 @@ fn draw_event(ui: &Ui, t: Theme, rect: Rect, event: &Alert, narrow: bool, availa
     }
     let button = Rect::from_center_size(pos2(r - 46.0, at.y), vec2(60.0, 29.0));
     if !available {
+        ui.interact(
+            button,
+            ui.make_persistent_id(("alert-history", event.id)),
+            egui::Sense::hover(),
+        )
+        .on_hover_text("触发时刻已超出 10 分钟。点击记录仍可查看此进程保留的采样。");
         p.text(
             button.center(),
             Align2::CENTER_CENTER,
@@ -394,7 +424,7 @@ fn draw_event(ui: &Ui, t: Theme, rect: Rect, event: &Alert, narrow: bool, availa
             FontId::proportional(12.0),
             t.muted,
         );
-        return false;
+        return replay;
     }
     let click = action(ui, button, ("alert-history", event.id))
         .on_hover_text("查看触发时刻的整机曲线与进程排行");
@@ -415,5 +445,5 @@ fn draw_event(ui: &Ui, t: Theme, rect: Rect, event: &Alert, narrow: bool, availa
         strong(13.0),
         t.accent,
     );
-    click.clicked()
+    click.clicked().then_some(Review::System).or(replay)
 }

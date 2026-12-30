@@ -2,11 +2,12 @@ mod ranking;
 mod timeline;
 
 use crate::{
-    model::Sample,
+    model::{Sample, alerts::Metric},
     ui::{
         LiveView,
         brand::Symbol,
         components::{Resource, action, header_button, heading, icon, row},
+        pages::ReplayRequest,
         theme::{Theme, strong},
     },
 };
@@ -75,6 +76,7 @@ pub(super) struct Review {
     resource: Resource,
     processor: Option<usize>,
     expired: bool,
+    pub(super) replay: Option<ReplayRequest>,
 }
 
 impl Review {
@@ -84,6 +86,7 @@ impl Review {
             resource,
             processor,
             expired: false,
+            replay: None,
         }
     }
 
@@ -189,8 +192,9 @@ impl Review {
             (cpu, row(ui, 292.0))
         };
         let sample = self.sample(live);
-        ranking::show(ui, t, cpu, sample, Resource::Cpu);
-        ranking::show(ui, t, memory, sample, Resource::Memory);
+        let from_cpu = ranking::show(ui, t, cpu, sample, Metric::Cpu);
+        let from_memory = ranking::show(ui, t, memory, sample, Metric::Memory);
+        self.replay = from_cpu.or(from_memory);
         false
     }
 

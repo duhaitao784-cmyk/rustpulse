@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::history::Rankings;
+use crate::model::{history::Rankings, process_history::Frame};
 use egui::pos2;
 
 // 固定时间轴。两张榜单没有交集，每一帧的进程名都不同，PID 刻意重复。
@@ -26,6 +26,7 @@ fn frame_at(start: Instant, second: u64) -> Snapshot {
         })
         .collect();
     data.sample.rankings = Rankings::capture(&data.processes);
+    data.sample.process_history = Frame::capture(&data.processes);
     data
 }
 
@@ -96,6 +97,45 @@ fn clicking_ten_minute_plot_locks_both_rankings_across_refresh_exit_and_pid_reus
     assert!(w.visible("采样于 10:10:01").is_some());
     assert!(w.visible("10 分钟前").is_some());
     assert!(w.visible("CPU 占用前 5").is_none());
+}
+
+#[test]
+fn ranking_click_replays_the_original_instance_and_preserves_the_selected_instant() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    let start = Instant::now();
+    let mut old = frame_at(start, 300);
+    old.processes[0].cpu_percent = Some(57.0);
+    old.processes[9].memory_bytes = Some(470 << 20);
+    old.processes[1].key.started = None;
+    old.sample.rankings = Rankings::capture(&old.processes);
+    old.sample.process_history = Frame::capture(&old.processes);
+    w.app.update_data(Ok(old));
+    w.app.update_data(Ok(frame_at(start, 301)));
+    w.key(Key::Num2, Modifiers::CTRL);
+    w.click("实时 · 1 秒");
+    w.click("历史回溯");
+    w.key(Key::ArrowLeft, Modifiers::NONE);
+    w.click("p300-2.exe");
+    assert!(w.visible("进程回溯").is_none());
+
+    for (name, metric, value) in [
+        ("p300-1.exe", "CPU", "57.0%"),
+        ("p300-10.exe", "内存", "470.0 MiB"),
+    ] {
+        w.click(name);
+        w.draw(vec![]);
+        assert!(w.visible("进程回溯").is_some());
+        assert!(w.visible(&format!("峰值  {value}")).is_some());
+        let mark = format!("选中时刻  10:05:00  ·  {metric}  {value}");
+        assert!(w.visible(&mark).is_some(), "{mark}");
+        assert!(w.visible("进程详情").is_none());
+        assert!(w.visible("结束进程").is_none());
+        w.key(Key::ArrowRight, Modifiers::NONE);
+        w.key(Key::Escape, Modifiers::NONE);
+        assert!(w.visible("进程回溯").is_none());
+        assert!(w.app.live.paused);
+        assert_rankings(&w, 300);
+    }
 }
 
 #[test]
@@ -198,6 +238,11 @@ fn minimum_window_keeps_history_navigation_and_both_rankings_reachable() {
     assert!(w.visible("10:08:20").is_some());
     w.scroll_down(pos2(210.0, 155.0));
     assert!(w.visible("内存占用前 5").is_some());
+    assert!(w.visible("p500-6.exe").is_some());
+    w.click("p500-6.exe");
+    w.draw(vec![]);
+    assert!(w.visible("峰值  150.0 MiB").is_some());
+    w.key(Key::Escape, Modifiers::NONE);
     assert!(w.visible("p500-6.exe").is_some());
     w.key(Key::Escape, Modifiers::NONE);
     assert!(w.visible("历史回溯").is_some());

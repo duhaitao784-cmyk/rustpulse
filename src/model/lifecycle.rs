@@ -33,6 +33,13 @@ pub struct Record {
 }
 
 impl Record {
+    pub fn key(&self) -> super::ProcessKey {
+        super::ProcessKey {
+            pid: self.pid,
+            started: self.started,
+        }
+    }
+
     pub fn activity(&self) -> SystemTime {
         self.exited
             .map(|e| e.at)

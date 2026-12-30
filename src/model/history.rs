@@ -1,4 +1,4 @@
-use super::{Process, Sample};
+use super::{Process, ProcessKey, Sample};
 #[cfg(test)]
 mod tests;
 use std::{
@@ -9,11 +9,11 @@ use std::{
 pub const WINDOW: Duration = Duration::from_secs(10 * 60);
 pub const LIMIT: usize = 5;
 
-/// 每条记录都拥有采样时的名称和两项读数，不再通过 PID 查询当前进程。
+/// 保留采样时的身份和读数。启动时间未知的进程仍可入榜，但不能跳转到实例曲线。
 #[derive(Debug)]
 pub struct RankedProcess {
     pub name: Box<str>,
-    pub pid: u32,
+    pub key: ProcessKey,
     pub cpu_percent: Option<f32>,
     pub memory_bytes: Option<u64>,
 }
@@ -58,7 +58,7 @@ fn top<T: PartialOrd>(
     best.into_iter()
         .map(|(p, _)| RankedProcess {
             name: p.name.as_str().into(),
-            pid: p.key.pid,
+            key: p.key,
             cpu_percent: valid_cpu(p.cpu_percent),
             memory_bytes: p.memory_bytes,
         })
