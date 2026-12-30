@@ -1,14 +1,16 @@
 [package]
 name = "rustpulse"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 description = "A lightweight Windows task manager and system monitor built with Rust."
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "default_fonts", "glow", "system_fonts", "x11"] }
 egui = "0.38.1"
 egui-phosphor = "0.15.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk", "network"] }
 
 [target.'cfg(windows)'.dependencies]

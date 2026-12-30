@@ -2,7 +2,8 @@ use crate::monitor::{Monitor, Reading, lifecycle::Lifecycle};
 use crate::ui::{
     self,
     pages::{
-        AlertsPage, LifecyclePage, NetworkPage, Page, PerformancePage, ProcessPage, SystemPage,
+        AlertsPage, DailyPage, LifecyclePage, NetworkPage, Page, PerformancePage, ProcessPage,
+        SystemPage,
     },
     theme::Theme,
 };
@@ -23,6 +24,7 @@ pub struct RustPulse {
     system: SystemPage,
     alerts: AlertsPage,
     lifecycle: LifecyclePage,
+    daily: DailyPage,
     show_about: bool,
 }
 
@@ -42,6 +44,7 @@ impl RustPulse {
             Err(_) => {
                 app.live.error = Some("无法启动采集线程，请重启 RustPulse");
                 app.alerts.report.error = app.live.error;
+                app.daily.report.error = app.live.error;
             }
         }
         app
@@ -67,6 +70,7 @@ impl RustPulse {
             system: SystemPage::default(),
             alerts: AlertsPage::default(),
             lifecycle: LifecyclePage::default(),
+            daily: DailyPage::default(),
             show_about: false,
         }
     }
@@ -124,6 +128,7 @@ impl RustPulse {
             Key::Num4,
             Key::Num5,
             Key::Num6,
+            Key::Num7,
         ]) {
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, key)) {
                 self.page = page;
@@ -146,6 +151,7 @@ impl eframe::App for RustPulse {
             && !self.processes.blocks_shortcuts()
             && !self.alerts.editing()
             && !self.lifecycle.details_open()
+            && !self.daily.modal_open()
         {
             self.shortcuts(ui.ctx());
         }
@@ -168,6 +174,11 @@ impl eframe::App for RustPulse {
             }
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        if self.page == Page::Daily
+            && let Some(report) = self.monitor.as_ref().and_then(Monitor::poll_daily)
+        {
+            self.daily.update(report);
         }
         if self.dark != old.1 {
             ui.ctx().set_theme(if self.dark {
@@ -195,6 +206,13 @@ impl eframe::App for RustPulse {
                 .show(ui, theme, &mut self.live, !self.show_about),
             Page::System => self.system.show(ui, theme),
             Page::Lifecycle => self.lifecycle.show(ui, theme, !self.show_about),
+            Page::Daily => {
+                if let Some(enable) = self.daily.show(ui, theme, !self.show_about)
+                    && let Some(monitor) = &self.monitor
+                {
+                    monitor.save_daily(enable);
+                }
+            }
             Page::Alerts => {
                 if let Some((metric, at)) =
                     self.alerts
@@ -236,6 +254,7 @@ impl eframe::App for RustPulse {
         if !self.show_about
             && !self.alerts.editing()
             && !self.lifecycle.details_open()
+            && !self.daily.modal_open()
             && !self.processes.blocks_shortcuts()
             && self.alerts.toast(ui.ctx(), theme)
         {

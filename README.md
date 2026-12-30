@@ -2,7 +2,7 @@
 
 RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysinfo` 和 Windows API 在后台每秒采集一次本机进程、资源和网络连接数据，用 `egui` 和 `eframe` 显示桌面窗口。
 
-**六个页面均使用本机数据。** 可以通过端口找到进程、查看详情、定位文件，或在确认后结束单个进程。进程持续占用过高的 CPU 或内存时，RustPulse 会自动提醒。进程退出后，还能查看它的启动时间、退出时间和父进程。采样、设备信息、提醒和追踪记录只保留在本机内存中，关闭窗口后清除。
+**七个页面均使用本机数据。** 可以通过端口找到进程、查看详情、定位文件，或在确认后结束单个进程。进程持续占用过高的 CPU 或内存时，RustPulse 会自动提醒。进程退出后，还能查看它的启动时间、退出时间、父进程和当日资源消耗。原始采样、设备信息、提醒和追踪记录只保留在本机内存中。日报默认也仅保存在内存中，可单独开启本机保存。
 
 | 页面 | 快捷键 | 可以尝试的操作 |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysin
 | 网络连接 | `Ctrl+4` | 按 `Ctrl+F` 输入本地端口号查询进程，或按远端端口、PID、进程名、IP 地址筛选 TCP 和 UDP 记录。 |
 | 资源提醒 | `Ctrl+5` | 查看当前单进程最高占用，调整阈值和持续时间，筛选提醒记录，点击「回溯」查看触发时刻的性能曲线与进程排行。 |
 | 进程追踪 | `Ctrl+6` | 按名称或 PID 查找进程及其子进程。点击记录查看启动时间、退出时间、运行时长和父进程，支持回看父进程和复制记录。 |
+| 资源排行 | `Ctrl+7` | 对比今天和昨天的 CPU 消耗与内存占用。可合并同名进程、按独立 PID 查看，或切换到内存峰值排行。 |
 
 默认打开进程管理页。点击顶部资源卡片可进入对应的性能图表，返回时保留搜索和排序。点击标题旁的「实时 · 1 秒」可同时暂停进程、性能和网络连接三个页面的刷新，再点「已暂停」就能看到最新数据。暂停期间后台仍在采集，恢复后会补齐最近 10 分钟内的性能记录。进程和网络连接列表只刷新到最新一帧。
 
@@ -106,6 +107,22 @@ RustPulse 启动后自动追踪，切到其他页面、暂停性能刷新或最�
 - **采样范围** 独立线程在支持[精简进程表](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation)的 Windows 上约每 15 毫秒核对一次进程序列号。兼容模式约每 150 毫秒读取一次 [Tool Help 快照](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/nf-tlhelp32-createtoolhelp32snapshot)。完全在两个快照之间运行的极短进程可能漏记。采集失败时保留上一份记录，恢复后再核对。
 - **保留范围** 保留本次运行中所有仍在运行的进程和最近 5,000 条退出记录。关闭 RustPulse 后不保留追踪数据，启动前已退出的程序也不会出现在列表中。「复制记录」只复制当前所选进程的详情。
 
+## 资源排行榜
+
+按 `Ctrl+7` 查看本机自然日的 CPU 和内存排行榜。点「今天」或「昨天」切换日期，窄窗口下用「CPU 榜」和「内存榜」切换。单击一行可查看并复制当时的名次和两种资源的汇总值。进程退出后，当天的累计值仍然保留。
+
+- **统计时间** 从 RustPulse 开始采集时起，每秒根据前后两次有效读数的实际间隔累计。页面标出有效统计时长。切换页面、最小化或暂停性能图表刷新时仍会统计。跨本地午夜的间隔按时长分到两天。关闭应用、休眠、采样中断和超过 1.8 秒的间隔不补算。
+- **CPU 消耗榜** 按消耗的 CPU 总时间排序。以同一进程的累计 CPU 毫秒数之差计算，多核时间相加。两个核心同时满载 10 秒会消耗 20 秒 CPU 时间。平均 CPU 占比以整个有效时段内所有逻辑处理器的可用时间作分母。
+- **内存占用榜** 默认按时间加权的平均工作集排序。每段用末次测得的工作集乘该段时长，累计后除以当天有效统计时长。例如 2 GiB 占用持续半小时、其余半小时未运行，在这一小时中平均贡献 1 GiB。点击「峰值」按单次采样的最高工作集排序。详情中的累计内存以 MiB·秒或 GiB·时表示。共享内存可能在不同进程中重复计入。
+- **分组和搜索** 默认合并进程名相同的程序，忽略大小写。合并后的内存峰值是同一时刻的工作集之和取最大值。「独立进程」按 PID 和启动时间区分实例，每项指标显示前 100 名。按 `Ctrl+F` 搜索进程名，独立进程模式下可用数字精确匹配 PID。过滤后保留原名次和相对第一名的横条比例，按 `Esc` 清空。
+- **数据边界** 两次采样之间启动又退出的进程可能漏记。没有权限核实启动时间的进程不参加 CPU 差分和独立进程排行，能读到的工作集仍计入同名汇总。各榜只显示有正值的条目。性能监控里的前五名仍然反映选中时刻的瞬时负载。
+
+### 重启后接着统计
+
+需要跨重启保留数据时，点右上角「本机保存」并确认「开启保存」。RustPulse 将今天和昨天的进程名、实例 PID、启动时间和资源汇总写到 `%LOCALAPPDATA%\RustPulse\daily-v1.json`，每分钟、换日和正常退出时更新。文件不含逐秒快照、命令行和可执行文件路径，不会上传。重启后重新建立采样基准，离线时段不计入消耗。
+
+点击「已保存到本机」并确认「关闭并清除」会删除本功能的日报文件，保留当前窗口的内存统计和其他设置。同时打开多个窗口时，只有持有文件锁的窗口会更新日报。其他窗口及读取失败时采用内存统计，并提示原因。
+
 ## 如何理解进程读数
 
 - **CPU** 按整机算力折算。例如，8 个逻辑处理器中占满 1 个的进程约为 12.5%。首次采样或新进程出现时，需要等到下一次采样才能计算 CPU 和 I/O 速率。
@@ -140,7 +157,8 @@ cargo run --locked
 - [src/ui/pages/performance_page/](src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
 - [src/ui/pages/performance_page/review.rs](src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。
 - [src/ui/](src/ui/) 负责侧栏、主题、状态栏及关于弹窗，图标使用 [Phosphor Icons](assets/icons/PHOSPHOR-LICENSE.txt)。
-- [src/ui/pages/](src/ui/pages/) 分别管理六个页面，[src/ui/components/](src/ui/components/) 提供搜索框、资源卡片和图表等共用组件。
+- [src/ui/pages/](src/ui/pages/) 分别管理七个页面，[src/ui/components/](src/ui/components/) 提供搜索框、资源卡片和图表等共用组件。
+- [src/model/daily.rs](src/model/daily.rs) 定义每日汇总和排序规则。[src/monitor/daily.rs](src/monitor/daily.rs) 负责采样间隔和切日，[bucket.rs](src/monitor/daily/bucket.rs) 累计进程与同名程序的消耗，[store.rs](src/monitor/daily/store.rs) 管理可选的本机日报。[src/ui/pages/daily_page.rs](src/ui/pages/daily_page.rs) 管理双榜、搜索与详情。
 - [src/model/lifecycle.rs](src/model/lifecycle.rs) 定义进程实例和时间记录。[src/monitor/lifecycle/](src/monitor/lifecycle/) 负责快照核对、时间补查和父进程匹配。[src/ui/pages/lifecycle_page.rs](src/ui/pages/lifecycle_page.rs) 管理追踪列表、搜索和详情导航。
 - [src/ui/pages/alerts_page.rs](src/ui/pages/alerts_page.rs) 展示最高占用和计时状态，[alerts_page/](src/ui/pages/alerts_page/) 管理提醒记录、应用内提示及设置弹窗。
 - [src/ui/pages/network_page/](src/ui/pages/network_page/) 负责将连接关联到同一轮采样的进程，处理查询、筛选、排序、连接列表与详情面板。

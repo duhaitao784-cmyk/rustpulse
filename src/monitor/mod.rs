@@ -1,5 +1,6 @@
 mod alerts;
 mod collector;
+mod daily;
 pub mod lifecycle;
 mod memory;
 mod network;
@@ -50,6 +51,7 @@ impl Delivery {
 
 pub struct Monitor {
     pending: Arc<Mutex<Option<Delivery>>>,
+    daily: Arc<Mutex<daily::Slot>>,
     detector: Arc<Mutex<Detector>>,
     stop: mpsc::Sender<()>,
     worker: Option<JoinHandle<()>>,
@@ -61,6 +63,8 @@ impl Monitor {
         mut on_sample: impl FnMut(Option<Notice>) + Send + 'static,
     ) -> std::io::Result<Self> {
         let pending = Arc::new(Mutex::new(None::<Delivery>));
+        let daily = Arc::new(Mutex::new(daily::Slot::default()));
+        let board = Arc::clone(&daily);
         let detector = Arc::new(Mutex::new(Detector::new(rules)));
         let alerts = Arc::clone(&detector);
         let slot = Arc::clone(&pending);
@@ -69,6 +73,7 @@ impl Monitor {
             .name("rustpulse-monitor".into())
             .spawn(move || {
                 let mut collector = None;
+                let mut tracker = daily::Tracker::new();
                 loop {
                     let deadline = Instant::now() + INTERVAL;
                     let reading = match collector.get_or_insert_with(Collector::new) {
@@ -80,6 +85,7 @@ impl Monitor {
                     }
                     // 检测必须先于快照合并。慢帧和暂停刷新都不能跳过中间的低读数。
                     let notice = alerts.lock().ok().and_then(|mut d| d.observe(&reading));
+                    tracker.observe(&reading, &board);
                     if let Ok(mut slot) = slot.lock() {
                         if let Some(batch) = slot.as_mut() {
                             batch.replace(reading);
@@ -96,9 +102,11 @@ impl Monitor {
                         break;
                     }
                 }
+                tracker.finish(&board);
             })?;
         Ok(Self {
             pending,
+            daily,
             detector,
             stop,
             worker: Some(worker),
@@ -109,6 +117,22 @@ impl Monitor {
         if let Ok(mut detector) = self.detector.lock() {
             detector.configure(rules);
         }
+    }
+
+    pub fn save_daily(&self, enable: bool) {
+        if let Ok(mut slot) = self.daily.lock() {
+            slot.save = Some(enable);
+        }
+    }
+
+    pub fn poll_daily(&self) -> Option<crate::model::daily::Report> {
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            return Some(crate::model::daily::Report {
+                error: Some("采集线程已停止，请重启 RustPulse"),
+                ..Default::default()
+            });
+        }
+        self.daily.try_lock().ok()?.report.take()
     }
 
     pub fn poll_alerts(&self) -> Option<Report> {
@@ -146,6 +170,7 @@ mod tests {
         let start = Instant::now();
         let snapshot = |seconds| {
             Ok(Snapshot {
+                wall_at: chrono::Local::now().fixed_offset(),
                 sample: Sample {
                     at: start + Duration::from_secs(seconds),
                     local_time: seconds.to_string(),
@@ -186,6 +211,23 @@ mod tests {
         }
         let delivery = monitor.poll().unwrap();
         let snapshot = delivery.latest.unwrap();
+        let daily = monitor.poll_daily().unwrap();
+        assert!(daily.error.is_none());
+        assert_eq!(daily.data.today.date, snapshot.wall_at.date_naive());
+        let mine = snapshot
+            .processes
+            .iter()
+            .find(|p| p.key.pid == std::process::id())
+            .unwrap();
+        assert!(
+            std::iter::once(&daily.data.today)
+                .chain(daily.data.yesterday.as_ref())
+                .any(|day| day.covered_us > 0
+                    && day
+                        .rows
+                        .iter()
+                        .any(|r| r.key == Some(mine.key) && r.name == mine.name && r.byte_us > 0))
+        );
         assert!(!delivery.earlier.is_empty());
         assert!(delivery.earlier.back().unwrap().at < snapshot.sample.at);
         let available = snapshot

@@ -58,7 +58,8 @@ impl Collector {
         }
 
         let at = Instant::now();
-        let local_time = chrono::Local::now().format("%H:%M:%S").to_string();
+        let wall_at = chrono::Local::now().fixed_offset();
+        let local_time = wall_at.format("%H:%M:%S").to_string();
         let elapsed = self
             .last_at
             .replace(at)
@@ -139,6 +140,7 @@ impl Collector {
             upload_mbps,
         };
         Ok(Snapshot {
+            wall_at,
             network,
             sample: Sample {
                 at,

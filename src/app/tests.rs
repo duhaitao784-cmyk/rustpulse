@@ -6,6 +6,7 @@ use egui_phosphor::regular as icons;
 use std::time::{Duration, Instant, SystemTime};
 
 mod alerts;
+mod daily;
 mod history;
 mod lifecycle;
 mod network;
@@ -33,6 +34,7 @@ fn sample() -> Snapshot {
         write_bytes_sec: Some(0.0),
     };
     Snapshot {
+        wall_at: chrono::Local::now().fixed_offset(),
         network: crate::model::network::NetworkSnapshot::empty(),
         sample: Sample {
             rankings: Default::default(),

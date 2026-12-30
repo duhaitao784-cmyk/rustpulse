@@ -1,4 +1,4 @@
-//! 只在明确选择「保存并应用」时写入规则。进程名、采样和提醒记录不写盘。
+//! 只在明确选择「保存并应用」时写入提醒规则。日报有独立的本机保存开关。
 use crate::model::alerts::Rules;
 use std::{
     fs,
@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn path() -> io::Result<PathBuf> {
+pub(crate) fn directory() -> io::Result<PathBuf> {
     #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     #[cfg(not(windows))]
@@ -14,12 +14,12 @@ fn path() -> io::Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
     base.filter(|p| p.is_absolute())
-        .map(|p| p.join("RustPulse").join("alerts.ini"))
+        .map(|p| p.join("RustPulse"))
         .ok_or_else(|| io::Error::other("无法找到本机设置目录"))
 }
 
 pub fn load() -> io::Result<Rules> {
-    read(&path()?)
+    read(&directory()?.join("alerts.ini"))
 }
 
 fn read(file: &Path) -> io::Result<Rules> {
@@ -51,7 +51,7 @@ fn parse(text: &str) -> Option<Rules> {
 }
 
 pub fn save(rules: Rules) -> io::Result<()> {
-    store(&path()?, rules)
+    store(&directory()?.join("alerts.ini"), rules)
 }
 
 fn store(file: &Path, rules: Rules) -> io::Result<()> {
@@ -69,15 +69,17 @@ fn store(file: &Path, rules: Rules) -> io::Result<()> {
     let text = format!(
         "cpu_enabled={cpu_enabled}\ncpu_percent={cpu_percent}\nmemory_enabled={memory_enabled}\nmemory_mib={memory_mib}\nseconds={seconds}\ndesktop={desktop}\n"
     );
+    replace(file, text.as_bytes())
+}
+
+pub(crate) fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
     // 先完成临时文件，再替换已有设置，写入失败时保留原文件。
     let temp = file.with_extension(format!("{}.tmp", std::process::id()));
     let mut handle = fs::File::create_new(&temp)?;
-    let result = handle
-        .write_all(text.as_bytes())
-        .and_then(|_| handle.sync_all());
+    let result = handle.write_all(data).and_then(|_| handle.sync_all());
     drop(handle);
     let result = result.and_then(|_| fs::rename(&temp, file));
     if result.is_err() {

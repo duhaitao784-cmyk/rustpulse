@@ -25,7 +25,8 @@ pub fn show(
             let area = ui.max_rect();
             let p = ui.painter();
             p.vline(area.right() - 0.5, area.y_range(), theme.border());
-            let brand = area.min + vec2(if compact { 34.0 } else { 38.0 }, 45.0);
+            let brand_y = if area.height() < 405.0 { 32.0 } else { 45.0 };
+            let brand = area.min + vec2(if compact { 34.0 } else { 38.0 }, brand_y);
             p.image(
                 logo,
                 Rect::from_center_size(brand, vec2(34.0, 34.0)),
@@ -43,12 +44,13 @@ pub fn show(
             }
 
             // 最小窗口下给底部主题切换保留独立点击区域。
-            let (first, gap, height) = if area.height() < 386.0 {
-                let gap = ((area.height() - 162.0) / 5.0).clamp(31.0, 40.0);
-                (79.0, gap, gap - 2.0)
-            } else if area.height() < 476.0 {
-                let gap = ((area.height() - 178.0) / 5.0).min(50.0);
-                (95.0, gap, gap - 4.0)
+            let spans = (Page::ALL.len() - 1) as f32;
+            let (first, gap, height) = if area.height() < 405.0 {
+                let gap = ((area.height() - 151.0) / spans).clamp(28.0, 40.0);
+                (69.0, gap, gap - 2.0)
+            } else if area.height() < 532.0 {
+                let gap = ((area.height() - 181.0) / spans).min(53.0);
+                (92.0, gap, gap - 4.0)
             } else {
                 (115.0, 54.0, 44.0)
             };
@@ -77,6 +79,7 @@ pub fn show(
                     Page::Network => icons::NETWORK,
                     Page::Alerts => icons::BELL,
                     Page::Lifecycle => icons::GIT_BRANCH,
+                    Page::Daily => icons::RANKING,
                 };
                 let at = if compact {
                     center
@@ -127,7 +130,7 @@ pub fn show(
                 response.on_hover_text(format!("{}  Ctrl+{}", item.title(), i + 1));
             }
 
-            if !compact && area.height() > 660.0 {
+            if !compact && area.height() > 716.0 {
                 let wave = Rect::from_min_size(
                     area.left_bottom() - vec2(0.0, 238.0),
                     vec2(area.width() - 1.0, 150.0),

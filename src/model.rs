@@ -1,4 +1,5 @@
 pub mod alerts;
+pub mod daily;
 pub mod history;
 pub mod lifecycle;
 pub mod network;
@@ -6,11 +7,11 @@ pub mod system;
 
 use std::time::{Duration, Instant, SystemTime};
 
-/// 曲线和持续占用检测采用同一个漏采边界。
+/// 曲线、持续占用检测和每日统计采用同一个漏采边界。
 pub const MAX_SAMPLE_GAP: Duration = Duration::from_millis(1800);
 
 /// PID 可能被系统重新分配。选中行与采样基线都要绑定到同一次启动。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ProcessKey {
     pub pid: u32,
     pub started: Option<SystemTime>,
@@ -90,6 +91,7 @@ pub struct Sample {
 
 #[derive(Debug)]
 pub struct Snapshot {
+    pub wall_at: chrono::DateTime<chrono::FixedOffset>,
     pub sample: Sample,
     pub processes: Vec<Process>,
     pub network: network::NetworkSnapshot,

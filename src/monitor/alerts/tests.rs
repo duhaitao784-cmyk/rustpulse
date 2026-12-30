@@ -24,6 +24,7 @@ fn process(id: u32, cpu: f32, mib: u64) -> Process {
 
 fn frame(at: Instant, processes: Vec<Process>) -> Reading {
     Ok(Snapshot {
+        wall_at: chrono::Local::now().fixed_offset(),
         sample: Sample {
             at,
             local_time: "12:34:56".to_owned(),
