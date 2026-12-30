@@ -6,6 +6,8 @@
 
 双击 `rustpulse.exe` 即可运行，无需安装。要带走已保存的设置和日报，退出后一起复制 EXE 和同目录下的 [`data` 文件夹](docs/usage.md#绿色便携版)。
 
+在「关于」中点击[检查更新](docs/usage.md#检查更新)，可直接下载并重启升级。
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/process-dark.png">
   <img src="docs/images/process-light.png" alt="RustPulse 进程管理界面，展示 CPU、内存、磁盘和网络曲线以及进程列表（示例数据）">

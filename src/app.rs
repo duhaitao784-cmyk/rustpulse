@@ -26,6 +26,8 @@ pub struct RustPulse {
     lifecycle: LifecyclePage,
     daily: DailyPage,
     show_about: bool,
+    #[cfg(windows)]
+    updater: crate::update::Updater,
 }
 
 impl RustPulse {
@@ -68,6 +70,8 @@ impl RustPulse {
             lifecycle: LifecyclePage::default(),
             daily: DailyPage::default(),
             show_about: false,
+            #[cfg(windows)]
+            updater: crate::update::Updater::default(),
         }
     }
 
@@ -139,6 +143,23 @@ impl RustPulse {
 }
 
 impl eframe::App for RustPulse {
+    #[cfg(windows)]
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 窗口被遮挡或最小化时 eframe 仍调用 logic，确保新实例不会等不到旧实例退出。
+        use crate::update::Status;
+        self.updater.poll();
+        match self.updater.status {
+            Status::Restarting => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Status::Installing | Status::Checking | Status::Downloading { .. } => {
+                if matches!(self.updater.status, Status::Installing) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            }
+            _ => {}
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_data();
         if let Some(monitor) = &self.monitor {
@@ -246,7 +267,14 @@ impl eframe::App for RustPulse {
         ) {
             self.network.remove_owner(ended.pid);
         }
-        if self.show_about && ui::about(ui.ctx(), theme) {
+        if self.show_about
+            && ui::about(
+                ui.ctx(),
+                theme,
+                #[cfg(windows)]
+                &mut self.updater,
+            )
+        {
             self.show_about = false;
         }
         if let Some((rules, save)) = self.alerts.settings(ui.ctx(), theme) {

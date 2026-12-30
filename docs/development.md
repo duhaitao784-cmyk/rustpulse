@@ -24,6 +24,8 @@ cargo test
 
 Windows 测试会创建专用子进程来验证结束操作、启动及退出时间、父 PID 和兼容模式追踪，不会结束开发者正在运行的应用。在可查询本机 WMI 的环境里，可用 `cargo test lifecycle -- --include-ignored` 额外比对 WMI 和进程句柄的创建时间。网络测试在本机回环地址上使用系统分配的临时端口，核对 TCP 监听、连接两端和 UDP 绑定的所属进程以及关闭后的变化。
 
+`cargo test --release update::` 在临时目录测试便携版替换、启动失败回退和数据保留。需要验证真实的 GitHub 接口及下载时，运行 `cargo test --release live_github_release -- --ignored --nocapture`。该测试仅下载并校验，不安装。
+
 在仓库根目录运行 `cargo build --release --locked` 构建发布版。Windows MSVC 目标通过 [Cargo 配置](../.cargo/config.toml) 启用 `+crt-static`。只需分发 `target\release\rustpulse.exe`，双击即可打开窗口，发布版不会额外弹出控制台。
 
 ## 提交与版本
@@ -45,8 +47,10 @@ git config --local push.followTags true
 
 推送新的 `vX.Y.Z` 标签后，[GitHub Actions](https://github.com/duhaitao784-cmyk/rustpulse/actions/workflows/release.yml) 自动构建并发布对应版本。仅推送分支不会发布。沿用上面的提交流程即可，无需配置个人令牌。
 
-1. [构建脚本](../tools/build-portable.ps1) 在 Windows 上核对标签、包版本和更新日志，使用锁定的依赖编译 x64 MSVC 发布版。脚本会运行便携存储测试，并检查 EXE 版本和动态运行库依赖。
-2. [发布任务](../.github/workflows/release.yml) 复核远端标签，使用本次更新日志生成中文说明，向 [Releases](https://github.com/duhaitao784-cmyk/rustpulse/releases) 添加 `rustpulse.exe` 并核对 SHA-256。只有这个任务有仓库写权限。首页的[下载链接](https://github.com/duhaitao784-cmyk/rustpulse/releases/latest/download/rustpulse.exe)始终使用相同的附件名。
+1. [构建脚本](../tools/build-portable.ps1) 在 Windows 上核对标签、包版本和更新日志，使用锁定的依赖编译 x64 MSVC 发布版。脚本会运行便携存储和离线更新测试，并检查 EXE 版本和动态运行库依赖。
+2. [发布任务](../.github/workflows/release.yml) 复核远端标签，使用本次更新日志生成中文说明，向 [Releases](https://github.com/duhaitao784-cmyk/rustpulse/releases) 添加 `rustpulse.exe` 和更新清单 `rustpulse-update.json`，并核对两个附件的 SHA-256。只有这个任务有仓库写权限。首页的[下载链接](https://github.com/duhaitao784-cmyk/rustpulse/releases/latest/download/rustpulse.exe)始终使用相同的附件名。
+
+从 v0.17.0 起，客户端先查看 `/releases/latest` 指向的正式版标签。发现更高版本时，才读取该标签下的更新清单。清单包含 `tag`、`file`、`size`（字节）和 `sha256`，程序自行构造固定版本的附件地址。用户只需下载 EXE，无需保存清单或提供 GitHub 令牌。
 
 **本地验证** 在仓库根目录用 PowerShell 7.3 或更高版本运行 `./tools/build-portable.ps1 -Tag v0.16.0`，将示例标签换成当前版本。输出位于 `target\x86_64-pc-windows-msvc\release`，仅在本地构建和检查。
 
@@ -56,6 +60,7 @@ git config --local push.followTags true
 
 ## 代码入口
 
+- [src/ui/about.rs](../src/ui/about.rs) 显示版本和更新进度。[src/update/](../src/update/) 从本仓库最新正式版读取 `rustpulse.exe` 的大小和 SHA-256，按固定版本地址下载。重启前核对 x64 架构、产品名称、版本和磁盘文件校验值。新版等待旧进程退出后，再清理内容匹配的备份并加载日报。
 - [src/main.rs](../src/main.rs) 负责加载内嵌图标、配置原生窗口并启动 `eframe`。
 - [src/app.rs](../src/app.rs) 实现 `eframe::App`，协调页面状态、导航和快捷键。
 - [src/model.rs](../src/model.rs) 定义进程标识、资源指标和采样快照。

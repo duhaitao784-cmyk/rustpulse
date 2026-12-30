@@ -16,6 +16,8 @@ mod performance;
 mod process_menu;
 mod process_tree;
 mod system;
+#[cfg(windows)]
+mod update;
 
 // 固定的交互测试数据只在测试编译时使用，不启动后台线程。
 fn sample() -> Snapshot {
@@ -104,9 +106,10 @@ impl Window {
             events,
             ..Default::default()
         };
-        let mut output = self
-            .ctx
-            .run_ui(input, |ui| self.app.ui(ui, &mut self.frame));
+        let mut output = self.ctx.run_ui(input, |ui| {
+            self.app.logic(ui.ctx(), &mut self.frame);
+            self.app.ui(ui, &mut self.frame);
+        });
         // 无窗口测试不连接 GPU，显式丢弃本帧待上传的纹理。
         output.textures_delta.clear();
         for cmd in output.platform_output.commands {

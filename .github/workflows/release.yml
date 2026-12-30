@@ -72,7 +72,7 @@ jobs:
         with:
           name: windows-x64
 
-      - name: 发布 EXE 和中文更新说明
+      - name: 发布 EXE、更新清单和中文说明
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,7 +92,9 @@ jobs:
           if [[ -n "$existing" ]]; then
             if jq -e '
               (.draft == false and .prerelease == false) and
-              any(.assets[]; .name == "rustpulse.exe" and .state == "uploaded" and .size > 0)
+              any(.assets[]; .name == "rustpulse.exe" and .state == "uploaded" and .size > 0) and
+              ((.tag_name | ltrimstr("v") | split(".") | map(tonumber)) < [0,17,0] or
+                any(.assets[]; .name == "rustpulse-update.json" and .state == "uploaded" and .size > 0))
             ' <<< "$existing" >/dev/null; then
               echo "$tag 已发布，保留现有文件"
               exit 0
@@ -110,6 +112,10 @@ jobs:
           fi
 
           sha=$(sha256sum rustpulse.exe | cut -d' ' -f1)
+          size=$(stat -c %s rustpulse.exe)
+          jq -n --arg tag "$tag" --arg sha "$sha" --argjson size "$size" \
+            '{tag: $tag, file: "rustpulse.exe", size: $size, sha256: $sha}' > rustpulse-update.json
+          manifest_sha=$(sha256sum rustpulse-update.json | cut -d' ' -f1)
           {
             printf '**[下载 rustpulse.exe（Windows x64）](%s/%s/releases/download/%s/rustpulse.exe)**\n\n' "$GITHUB_SERVER_URL" "$GH_REPO" "$tag"
             echo '双击即可运行，无需安装。要保留设置和日报，退出后一起复制 EXE 和同目录下的 `data` 文件夹。'
@@ -118,7 +124,9 @@ jobs:
             printf '\n### SHA-256\n\n`%s`\n' "$sha"
           } > release.md
 
-          gh release create "$tag" rustpulse.exe --verify-tag --latest="$latest" \
+          gh release create "$tag" rustpulse.exe rustpulse-update.json --verify-tag --latest="$latest" \
             --title "RustPulse $tag · Windows x64 绿色便携版" --notes-file release.md
-          digest=$(gh api "$repo/releases/tags/$tag" --jq '.assets[] | select(.name == "rustpulse.exe") | .digest')
-          [[ "$digest" == "sha256:$sha" ]] || { echo "::error::发布文件的 SHA-256 不匹配"; exit 1; }
+          gh api "$repo/releases/tags/$tag" | jq -e --arg sha "$sha" --arg manifest "$manifest_sha" '
+            any(.assets[]; .name == "rustpulse.exe" and .digest == "sha256:" + $sha) and
+            any(.assets[]; .name == "rustpulse-update.json" and .digest == "sha256:" + $manifest)
+          ' >/dev/null || { echo "::error::发布文件的 SHA-256 不匹配"; exit 1; }

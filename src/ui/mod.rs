@@ -1,3 +1,5 @@
+mod about;
+pub use about::show as about;
 mod brand;
 mod components;
 mod live;
@@ -7,9 +9,9 @@ pub mod sidebar;
 pub mod theme;
 
 use components::{action, icon};
-use egui::{Align2, Button, FontId, Frame, Rect, RichText, Ui, pos2, vec2};
+use egui::{Align2, FontId, Frame, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
-use theme::{Theme, strong};
+use theme::Theme;
 
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
@@ -89,49 +91,4 @@ fn status_bar(ui: &mut Ui, theme: Theme) -> bool {
             click.clicked()
         })
         .inner
-}
-
-pub fn about(ctx: &egui::Context, theme: Theme) -> bool {
-    let dialog = components::modal(ctx, theme, "about", 22).show(ctx, |ui| {
-        ui.set_width(290.0);
-        ui.spacing_mut().item_spacing.y = 10.0;
-        let top = components::row(ui, 32.0);
-        brand::application(ui.painter(), top.left_center() + vec2(16.0, 0.0), 32.0);
-        ui.painter().text(
-            top.left_center() + vec2(48.0, 0.0),
-            Align2::LEFT_CENTER,
-            "关于 RustPulse",
-            strong(21.0),
-            theme.fg,
-        );
-        ui.label(
-            RichText::new("轻量级 Windows 任务管理器")
-                .size(15.0)
-                .color(theme.muted),
-        );
-        ui.separator();
-        egui::Grid::new("details")
-            .spacing([38.0, 10.0])
-            .show(ui, |ui| {
-                for (label, value) in [
-                    ("当前版本", VERSION),
-                    ("目标架构", std::env::consts::ARCH),
-                    ("界面框架", "egui + eframe"),
-                    ("进程与性能", "sysinfo · 本机采集"),
-                    ("系统信息", "本机硬件与系统版本"),
-                    ("网络连接", "TCP 与 UDP 端口查询"),
-                ] {
-                    ui.label(RichText::new(label).size(14.0).color(theme.muted));
-                    ui.label(RichText::new(value).size(15.0).color(theme.fg));
-                    ui.end_row();
-                }
-            });
-        ui.add_space(4.0);
-        ui.add_sized(
-            [ui.available_width(), 34.0],
-            Button::new(RichText::new("关闭").size(15.0)).corner_radius(7),
-        )
-        .clicked()
-    });
-    dialog.inner || dialog.should_close()
 }
