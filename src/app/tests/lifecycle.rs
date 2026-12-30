@@ -53,7 +53,7 @@ fn filters_search_both_sides_and_open_the_historical_parent_at_both_sizes() {
     for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
         let mut w = Window::open(size);
         w.app.lifecycle.update(session(true));
-        w.click(icons::GIT_BRANCH);
+        w.click_page(Page::Lifecycle);
         assert_eq!(w.app.page, Page::Lifecycle);
         assert!(w.visible("追踪中").is_some());
         assert!(w.visible("worker.exe").is_some());
@@ -90,9 +90,11 @@ fn filters_search_both_sides_and_open_the_historical_parent_at_both_sizes() {
         assert!(!w.app.lifecycle.details_open());
         assert!(w.visible("reused.exe").is_none());
         w.key(Key::Escape, Modifiers::NONE);
+        w.click(icons::MOON);
+        assert!(w.app.dark);
         w.click(icons::SUN);
         assert!(!w.app.dark);
-        w.click(icons::GIT_BRANCH);
+        w.click_page(Page::Lifecycle);
         assert!(!w.app.dark);
     }
 }

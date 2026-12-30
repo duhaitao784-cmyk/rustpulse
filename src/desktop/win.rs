@@ -7,6 +7,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::HWND,
+    System::LibraryLoader::GetModuleHandleW,
     UI::{
         Shell::{
             NIF_ICON, NIF_INFO, NIF_REALTIME, NIF_SHOWTIP, NIF_TIP, NIIF_RESPECT_QUIET_TIME,
@@ -15,7 +16,7 @@ use windows::Win32::{
         },
         WindowsAndMessaging::{
             FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetForegroundWindow, GetWindowThreadProcessId,
-            IDI_WARNING, LoadIconW,
+            HICON, IDI_WARNING, LoadIconW,
         },
     },
 };
@@ -109,6 +110,18 @@ impl Drop for Desktop {
 
 struct Icon(NOTIFYICONDATAW);
 
+fn application_icon() -> windows::core::Result<HICON> {
+    // winresource::set_icon 将多尺寸图标写入当前可执行文件的 1 号图标组。
+    // SAFETY: LoadIconW 将高位为零的值视为资源编号。返回的共享句柄无需销毁。
+    unsafe {
+        let module = GetModuleHandleW(None)?;
+        LoadIconW(
+            Some(module.into()),
+            windows::core::PCWSTR(std::ptr::without_provenance(1)),
+        )
+    }
+}
+
 impl Icon {
     fn add(hwnd: HWND) -> Option<Self> {
         let mut data = NOTIFYICONDATAW {
@@ -117,8 +130,10 @@ impl Icon {
             uID: 1,
             uFlags: NIF_ICON | NIF_TIP | NIF_SHOWTIP,
             szTip: wide("RustPulse · 资源提醒"),
-            // SAFETY: 使用系统共享图标，调用方无需销毁。
-            hIcon: unsafe { LoadIconW(None, IDI_WARNING) }.ok()?,
+            // SAFETY: 如模块资源不可用，退回系统共享警告图标。
+            hIcon: application_icon()
+                .or_else(|_| unsafe { LoadIconW(None, IDI_WARNING) })
+                .ok()?,
             ..Default::default()
         };
         // SAFETY: 结构大小与所有声明使用的字段均已初始化，在调用期内保持有效。
@@ -156,6 +171,11 @@ impl Icon {
         // SAFETY: 修改本线程创建的图标，字符串为有界且以零结尾的 UTF-16。
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.0).as_bool() }
     }
+}
+
+#[test]
+fn windows_embeds_the_application_icon() {
+    assert!(application_icon().is_ok());
 }
 
 impl Drop for Icon {

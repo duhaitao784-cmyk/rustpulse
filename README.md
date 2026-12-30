@@ -1,4 +1,4 @@
-# RustPulse（系统脉搏）
+# <img src="assets/icons/rustpulse.png" width="36" height="36" alt=""> RustPulse（系统脉搏）
 
 RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysinfo` 和 Windows API 在后台每秒采集一次本机进程、资源和网络连接数据，用 `egui` 和 `eframe` 显示桌面窗口。
 
@@ -14,9 +14,11 @@ RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysin
 | 进程追踪 | `Ctrl+6` | 按名称或 PID 查找进程及其子进程。点击记录查看启动时间、退出时间、运行时长和父进程，支持回看父进程和复制记录。 |
 | 资源排行 | `Ctrl+7` | 对比今天和昨天的 CPU 消耗与内存占用。可合并同名进程、按独立 PID 查看，或切换到内存峰值排行。 |
 
-默认打开进程管理页。点击顶部资源卡片可进入对应的性能图表，返回时保留搜索和排序。点击标题旁的「实时 · 1 秒」可同时暂停进程、性能和网络连接三个页面的刷新，再点「已暂停」就能看到最新数据。暂停期间后台仍在采集，恢复后会补齐最近 10 分钟内的性能记录。进程和网络连接列表只刷新到最新一帧。
+默认打开进程管理页。点击顶部概览中的 CPU、内存、磁盘或网络可进入对应的性能图表，返回时保留搜索和排序。点击标题旁的「实时 · 1 秒」可同时暂停进程、性能和网络连接三个页面的刷新，再点「已暂停」就能看到最新数据。暂停期间后台仍在采集，恢复后会补齐最近 10 分钟内的性能记录。进程和网络连接列表只刷新到最新一帧。
 
-左下角可以切换浅色和深色外观。缩小窗口时，左侧导航自动收为图标，进程列表优先显示名称、PID、CPU 和内存。底栏显示 RustPulse 自身的 PID 和版本号。
+启动时使用浅色外观，可在左下角切换深浅色。点击侧栏顶部的按钮或按 `Ctrl+B` 可以收起或展开侧栏。手动收起后，把鼠标移到左上角的「R」上即可看到展开按钮。窗口宽度小于 860 逻辑像素时，侧栏自动收为图标，重新拉宽后恢复本次运行中手动选择的状态。进程列表在窄窗口下优先显示名称、PID、CPU 和内存。
+
+侧栏底部显示 RustPulse 自身的 PID、版本号和「关于」入口。收起侧栏或窗口高度不足时，这些信息移到窗口底栏。
 
 ## 进程树
 
@@ -41,14 +43,14 @@ RustPulse 会重新核对进程的创建时间，避免 PID 被复用时误操�
 
 ## 性能监控
 
-按 `Ctrl+2` 进入性能监控，点击顶部卡片切换资源。主图默认显示最近 60 秒，可改为 15 秒、30 秒或 10 分钟。鼠标移到曲线上可以查看当时的采样时间和读数。当前值取自最新一次采样，平均值和峰值只统计所选时间段内的有效读数。
+按 `Ctrl+2` 进入性能监控，点击顶部概览切换资源。主图默认显示最近 60 秒，可改为 15 秒、30 秒或 10 分钟。鼠标移到曲线上可以查看当时的采样时间和读数。当前值取自最新一次采样，平均值和峰值只统计所选时间段内的有效读数。
 
 - **CPU** 主图默认展示整机使用率。每个逻辑处理器都有自己的百分比和小曲线，纵轴统一为 0% 至 100%。点击小图放大对应的曲线，再点一次或点击「查看总体」即可返回。处理器较多时可以在网格内滚动。
 - **内存** 显示物理内存总量、已使用量和可用量。Windows 还会显示已提交内存及上限、提交峰值、系统缓存、分页池和非分页池。已提交量表示系统已承诺提供的虚拟内存，可能高于物理内存容量。悬停在详情行上可查看说明。相关字段见 [Windows 内存性能计数器](https://learn.microsoft.com/zh-cn/windows/win32/api/psapi/ns-psapi-performance_information)。
 - **磁盘** 分别汇总本机各磁盘的读取和写入速率，只统计能取得有效计数器的设备。单位为字节每秒，如 KB/s、MB/s。
 - **网络** 分别汇总各网络接口的接收（下载）和发送（上传）速率，以比特每秒为单位，如 Kbps、Mbps。统计可能包含局域网及虚拟接口的流量。
 
-磁盘和网络的两张图各自调整纵轴，悬停时会同时标出同一时刻的两项读数。比较速率大小时请看数值和单位。顶部卡片显示两个方向的合计值。第一次采样、设备刚接入或计数器重置时，尚无有效差值的方向显示为 `—`。
+磁盘和网络的两张图各自调整纵轴，悬停时会同时标出同一时刻的两项读数。比较速率大小时请看数值和单位。顶部概览显示两个方向的合计值。第一次采样、设备刚接入或计数器重置时，尚无有效差值的方向显示为 `—`。
 
 ### 性能历史回溯
 
@@ -78,7 +80,7 @@ RustPulse 会重新核对进程的创建时间，避免 PID 被复用时误操�
 按 `Ctrl+4` 打开「网络连接」。例如，开发服务器启动时提示端口 `8080` 已被占用，可以选择「本地端口」，按 `Ctrl+F` 输入 `8080`。列表只显示本机端口等于 `8080` 的记录，包括不同 IP 地址、协议和进程的匹配项。要查看哪些程序正在连接对方的 `8080` 端口，切换到「远端端口」，输入值会保留。
 
 - **查找** 端口范围为 1 至 65535。端口号和 PID 精确匹配，进程名忽略大小写，IP 地址可匹配本地或远端地址的一部分。按 `Esc` 清空搜索，再按一次重置协议状态和地址类型筛选。
-- **筛选** 顶部卡片显示整机记录数。点击卡片可单独查看 TCP 监听、TCP 已建立、其他 TCP 状态（如 `TIME_WAIT`）或 UDP 绑定。列表底部可选择 IPv4 或 IPv6，并显示筛选后的记录数和已识别的进程数。点击表头可以排序。
+- **筛选** 顶部概览显示整机记录数。点击相应的计数可单独查看 TCP 监听、TCP 已建立、其他 TCP 状态（如 `TIME_WAIT`）或 UDP 绑定。列表底部可选择 IPv4 或 IPv6，并显示筛选后的记录数和已识别的进程数。点击表头可以排序。
 - **查看进程** 窗口空间充足时，查询后自动展示第一条匹配记录的连接和进程信息。单击其他行切换详情，点击 PID 旁的按钮复制编号。双击已识别的进程行查看完整详情，右键打开进程菜单。窗口较小时保留列表、查询和右键操作。
 - **判断占用** TCP 监听和 UDP 绑定记录没有远端信息。连接关闭后可能仍有等待状态的记录，系统也可能不再提供有效 PID。找不到对应进程时保留连接记录，禁用进程操作。部分协议读取失败时，标题旁会提示数据缺失，悬停可查看错误码。
 
@@ -127,7 +129,7 @@ RustPulse 启动后自动追踪，切到其他页面、暂停性能刷新或最�
 
 - **CPU** 按整机算力折算。例如，8 个逻辑处理器中占满 1 个的进程约为 12.5%。首次采样或新进程出现时，需要等到下一次采样才能计算 CPU 和 I/O 速率。
 - **内存** 显示 Windows 进程工作集，以 MiB 或 GiB 计。多个进程可共享内存，各行相加可能与整机已用物理内存不同。
-- **读取 I/O 和写入 I/O** 显示进程在两次采样之间的平均读写速率，包含文件、网络和设备等 I/O。顶部磁盘卡片为整机磁盘读写合计，网络卡片为网络接口收发合计。
+- **读取 I/O 和写入 I/O** 显示进程在两次采样之间的平均读写速率，包含文件、网络和设备等 I/O。顶部概览中的磁盘读数为整机磁盘读写合计，网络读数为网络接口收发合计。
 - **缺失数据** 用 `—` 标识。部分 Windows 受保护进程只能读取名称和 PID 等有限信息。运行状态根据 `sysinfo` 返回值显示，在 Windows 上可能无法识别挂起状态。列表略去 PID 为 0 的系统空闲项。
 
 ## 本地运行
@@ -139,6 +141,17 @@ cargo run --locked
 ```
 
 窗口默认居中打开，初始大小为 1200 × 800 逻辑像素，最小为 520 × 360。中文显示依赖系统中可用的中文字体。关闭窗口即可退出程序。
+
+## 标志与图标
+
+[RustPulse 标志](assets/icons/rustpulse.svg)把负载曲线嵌入首字母「R」，橙色方点表示最新一次采样。[七个页面、性能回溯和设备信息的图标](assets/icons/pages/)也用方点标出关键位置。[src/ui/brand.rs](src/ui/brand.rs) 分别为图形和采样点着色，以适应浅色和深色背景。搜索、暂停等通用操作使用 [Phosphor Icons](assets/icons/PHOSPHOR-LICENSE.txt)。
+
+仓库已包含导出的 PNG 和 ICO。Windows 构建时，[build.rs](build.rs) 调用资源编译器将 16 至 256 像素的 11 种图标嵌入可执行文件。仅在修改 SVG 后需要安装 Node.js 并运行以下命令重新导出。
+
+```powershell
+npm install --prefix target/brand-studio --ignore-scripts --no-fund --no-audit @resvg/resvg-js@2.6.2
+node tools/render-icons.cjs
+```
 
 ## 代码入口
 
@@ -156,8 +169,8 @@ cargo run --locked
 - [src/ui/pages/process_page/controls.rs](src/ui/pages/process_page/controls.rs) 管理进程菜单、详情、结束确认和操作结果提示。
 - [src/ui/pages/performance_page/](src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
 - [src/ui/pages/performance_page/review.rs](src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。
-- [src/ui/](src/ui/) 负责侧栏、主题、状态栏及关于弹窗，图标使用 [Phosphor Icons](assets/icons/PHOSPHOR-LICENSE.txt)。
-- [src/ui/pages/](src/ui/pages/) 分别管理七个页面，[src/ui/components/](src/ui/components/) 提供搜索框、资源卡片和图表等共用组件。
+- [src/ui/](src/ui/) 负责侧栏、主题、状态栏及关于弹窗。
+- [src/ui/pages/](src/ui/pages/) 分别管理七个页面，[src/ui/components/](src/ui/components/) 提供搜索框、概览、图表和弹窗等共用组件。
 - [src/model/daily.rs](src/model/daily.rs) 定义每日汇总和排序规则。[src/monitor/daily.rs](src/monitor/daily.rs) 负责采样间隔和切日，[bucket.rs](src/monitor/daily/bucket.rs) 累计进程与同名程序的消耗，[store.rs](src/monitor/daily/store.rs) 管理可选的本机日报。[src/ui/pages/daily_page.rs](src/ui/pages/daily_page.rs) 管理双榜、搜索与详情。
 - [src/model/lifecycle.rs](src/model/lifecycle.rs) 定义进程实例和时间记录。[src/monitor/lifecycle/](src/monitor/lifecycle/) 负责快照核对、时间补查和父进程匹配。[src/ui/pages/lifecycle_page.rs](src/ui/pages/lifecycle_page.rs) 管理追踪列表、搜索和详情导航。
 - [src/ui/pages/alerts_page.rs](src/ui/pages/alerts_page.rs) 展示最高占用和计时状态，[alerts_page/](src/ui/pages/alerts_page/) 管理提醒记录、应用内提示及设置弹窗。

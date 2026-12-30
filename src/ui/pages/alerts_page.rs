@@ -6,7 +6,7 @@ use super::Page;
 use crate::{
     model::alerts::{Alert, Leader, Metric, Report, Rules, Status},
     ui::{
-        components::{action, icon, page_title, panel, row},
+        components::{Resource, header_button, icon, page_title, panel, row, status_chip},
         theme::{Theme, strong},
     },
 };
@@ -61,7 +61,7 @@ impl AlertsPage {
         let wide = ui.available_width() >= 738.0;
         let small = ui.available_height() < if wide { 420.0 } else { 610.0 };
         let gap = if small { 6.0 } else { 18.0 };
-        let (top, title) = page_title(ui, Page::Alerts.title(), t);
+        let (top, title) = page_title(ui, Page::Alerts, t);
         self.header(ui, t, top, title);
         if let Some(message) = self.report.error.or(self.issue) {
             let info = row(ui, 31.0);
@@ -123,17 +123,7 @@ impl AlertsPage {
         } else {
             ("检测中", t.green)
         };
-        let badge =
-            Rect::from_center_size(title.right_center() + vec2(53.0, 1.0), vec2(84.0, 28.0));
-        p.rect_filled(badge, 7, fg.gamma_multiply(0.1));
-        p.circle_filled(badge.left_center() + vec2(13.0, 0.0), 3.0, fg);
-        p.text(
-            badge.center() + vec2(6.0, 0.0),
-            Align2::CENTER_CENTER,
-            state,
-            strong(13.0),
-            fg,
-        );
+        status_chip(p, title, state, None, fg);
         if top.width() >= 645.0 {
             let mode = if rules.desktop {
                 "后台系统通知已开启"
@@ -161,34 +151,17 @@ impl AlertsPage {
                 t.muted,
             );
         }
-        let button =
-            Rect::from_center_size(top.right_center() - vec2(55.0, 0.0), vec2(110.0, 35.0));
-        let click = action(ui, button, "alert-rules");
-        p.rect_filled(
-            button,
-            8,
-            t.accent
-                .gamma_multiply(if click.hovered() || click.has_focus() {
-                    0.23
-                } else {
-                    0.13
-                }),
-        );
-        icon(
-            p,
-            button.left_center() + vec2(21.0, 0.0),
+        if header_button(
+            ui,
+            t,
+            top,
+            "alert-rules",
             icons::SLIDERS_HORIZONTAL,
-            19.0,
-            t.accent,
-        );
-        p.text(
-            button.center() + vec2(11.0, 0.0),
-            Align2::CENTER_CENTER,
             "提醒设置",
-            strong(14.0),
-            t.accent,
-        );
-        if click.clicked() {
+            Some(t.secondary),
+        )
+        .clicked()
+        {
             self.editor = Some(Editor::new(rules));
             ui.ctx().request_repaint();
         }
@@ -339,8 +312,8 @@ impl AlertsPage {
 
 fn style(metric: Metric, t: Theme) -> (&'static str, Color32) {
     match metric {
-        Metric::Cpu => (icons::CPU, t.blue),
-        Metric::Memory => (icons::MEMORY, t.purple),
+        Metric::Cpu => (icons::CPU, Resource::Cpu.color(t)),
+        Metric::Memory => (icons::MEMORY, Resource::Memory.color(t)),
     }
 }
 

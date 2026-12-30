@@ -46,14 +46,8 @@ impl NetworkPage {
         connection_info(ui, connection, t, entry.socket);
         let process = entry.process(data);
         let name = entry.name(data);
-        let (glyph, color) = process_icon(name, t);
         let center = owner.min + vec2(41.0, 43.0);
-        p.rect_filled(
-            Rect::from_center_size(center, vec2(46.0, 46.0)),
-            11,
-            color.gamma_multiply(0.14),
-        );
-        icon(p, center, glyph, 27.0, color);
+        process_icon(p, center, name, t, Some(46.0));
         let left = owner.left() + 78.0;
         let label_at = pos2(left, owner.top() + 30.0);
         let width = owner.right() - left - if process.is_some() { 130.0 } else { 16.0 };

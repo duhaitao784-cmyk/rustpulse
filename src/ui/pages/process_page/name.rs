@@ -94,14 +94,8 @@ pub(super) fn draw(
         x += 14.0;
     }
     if !compact {
-        let (glyph, color) = process_icon(&proc.name, t);
         let logo = pos2(x + 13.0, y);
-        p.rect_filled(
-            Rect::from_center_size(logo, vec2(27.0, 27.0)),
-            7,
-            color.gamma_multiply(0.13),
-        );
-        icon(p, logo, glyph, 19.0, color);
+        process_icon(p, logo, &proc.name, t, Some(26.0));
         x += 36.0;
     }
     let fg = if branch.is_some_and(|r| r.context) {
@@ -126,9 +120,19 @@ pub(super) fn draw(
     toggle
 }
 
-pub(in crate::ui::pages) fn process_icon(name: &str, t: Theme) -> (&'static str, egui::Color32) {
-    match name.to_ascii_lowercase().as_str() {
-        "rustpulse.exe" | "rustpulse" => (icons::PULSE, t.accent),
+/// 各页共用同一进程图标。紧凑表格中省略底板，给程序名留出空间。
+pub(in crate::ui::pages) fn process_icon(
+    p: &egui::Painter,
+    center: egui::Pos2,
+    name: &str,
+    t: Theme,
+    tile: Option<f32>,
+) {
+    let (glyph, color) = match name.to_ascii_lowercase().as_str() {
+        "rustpulse.exe" | "rustpulse" => {
+            crate::ui::brand::application(p, center, tile.unwrap_or(18.0));
+            return;
+        }
         "chrome.exe" => (icons::GOOGLE_CHROME_LOGO, t.amber),
         "java.exe" | "javaw.exe" => (icons::COFFEE, t.amber),
         "msedge.exe" | "msedgewebview2.exe" | "firefox.exe" => (icons::GLOBE, t.blue),
@@ -143,6 +147,17 @@ pub(in crate::ui::pages) fn process_icon(name: &str, t: Theme) -> (&'static str,
         "svchost.exe" | "services.exe" | "runtimebroker.exe" => (icons::GEAR_SIX, t.secondary),
         "msmpeng.exe" | "securityhealthservice.exe" => (icons::SHIELD_CHECK, t.green),
         "notepad.exe" => (icons::NOTEPAD, t.purple),
-        _ => (icons::APP_WINDOW, t.blue),
-    }
+        _ => (icons::APP_WINDOW, t.secondary),
+    };
+    let size = if let Some(side) = tile {
+        p.rect_filled(
+            Rect::from_center_size(center, vec2(side, side)),
+            side * 0.25,
+            color.gamma_multiply(0.11),
+        );
+        (side * 0.63).clamp(18.0, 27.0)
+    } else {
+        18.0
+    };
+    icon(p, center, glyph, size, color);
 }

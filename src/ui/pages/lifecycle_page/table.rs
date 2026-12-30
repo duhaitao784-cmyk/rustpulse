@@ -19,12 +19,7 @@ impl LifecyclePage {
             let head = Rect::from_min_size(body.min, vec2(body.width(), 38.0));
             let columns = Columns::new(head);
             let p = ui.painter();
-            let rounding = egui::CornerRadius {
-                nw: 11,
-                ne: 11,
-                ..Default::default()
-            };
-            p.rect_filled(head, rounding, t.surface);
+            crate::ui::components::table_head(p, head, t);
             for (x, align, label) in [
                 (columns.name, Align2::LEFT_CENTER, "进程名称"),
                 (columns.parent, Align2::LEFT_CENTER, "父进程"),
@@ -67,7 +62,12 @@ impl LifecyclePage {
             return;
         }
         let now = self.at();
-        let height = if compact { 90.0 } else { 62.0 };
+        let height = if compact {
+            let count = (body.height() / 90.0).round().max(1.0);
+            (body.height() / count).clamp(80.0, 96.0)
+        } else {
+            62.0
+        };
         let mut table = ui.new_child(egui::UiBuilder::new().max_rect(body));
         let mut scroll = egui::ScrollArea::vertical().id_salt("lifecycle-rows");
         if std::mem::take(&mut self.reset_scroll) {
@@ -86,7 +86,7 @@ impl LifecyclePage {
                         p.rect_filled(rect, 5, t.surface);
                     }
                     let left = rect.left() + 16.0;
-                    p.hline(left..=rect.right() - 16.0, rect.bottom() - 0.5, t.border());
+                    p.hline(left..=rect.right() - 16.0, rect.bottom() - 0.5, t.divider());
                     if compact {
                         compact_row(&p, t, rect, r, now);
                     } else {
@@ -212,14 +212,8 @@ pub(super) fn clipped(
 }
 
 fn identity(p: &Painter, t: Theme, at: Pos2, end: f32, r: &Record) {
-    let (glyph, color) = process_icon(&r.name, t);
     let logo = at + vec2(15.0, 0.0);
-    p.rect_filled(
-        Rect::from_center_size(logo, vec2(30.0, 30.0)),
-        8,
-        color.gamma_multiply(0.13),
-    );
-    icon(p, logo, glyph, 19.0, color);
+    process_icon(p, logo, &r.name, t, Some(30.0));
     let text = at + vec2(41.0, 0.0);
     clipped(
         p,
@@ -340,19 +334,19 @@ fn wide_row(p: &Painter, t: Theme, rect: Rect, r: &Record, now: SystemTime) {
 fn compact_row(p: &Painter, t: Theme, rect: Rect, r: &Record, now: SystemTime) {
     let left = rect.left() + 14.0;
     let right = rect.right() - 42.0;
-    let y = rect.top() + 25.0;
+    let y = rect.center().y - 20.0;
     identity(p, t, pos2(left, y), right - 90.0, r);
     status(p, t, pos2(right - 35.0, y), r);
     clipped(
         p,
-        pos2(left, y + 29.0),
+        pos2(left, y + 27.0),
         right - left - 105.0,
         &format!("父进程  {}", parent_text(r)),
         FontId::proportional(12.5),
         t.secondary,
     );
     p.text(
-        pos2(right, y + 29.0),
+        pos2(right, y + 27.0),
         Align2::RIGHT_CENTER,
         duration(r, now),
         FontId::proportional(12.5),
@@ -372,7 +366,7 @@ fn compact_row(p: &Painter, t: Theme, rect: Rect, r: &Record, now: SystemTime) {
         },
     );
     p.text(
-        pos2(left, y + 50.0),
+        pos2(left, y + 46.0),
         Align2::LEFT_CENTER,
         format!("启动  {start}     退出  {end}"),
         FontId::proportional(12.5),

@@ -3,8 +3,8 @@ use super::{
     table::{clipped, status},
     time,
 };
-use crate::ui::pages::process_page::process_icon;
-use egui::{Align2, Context, FontId, Frame, Modal, Rect, Ui, vec2};
+use crate::ui::{components::modal, pages::process_page::process_icon};
+use egui::{Align2, Context, FontId, Rect, Ui, vec2};
 use egui_phosphor::regular as icons;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -49,28 +49,15 @@ impl LifecyclePage {
             || "进程生命周期".into(),
             |h| format!("定格于 {}", time(h.at, "%H:%M:%S")),
         );
-        let dismiss = Modal::new(egui::Id::unique("lifecycle-details"))
-            .frame(
-                Frame::popup(&ctx.global_style())
-                    .inner_margin(if compact { 14 } else { 22 })
-                    .corner_radius(14)
-                    .fill(t.panel)
-                    .stroke(t.border()),
-            )
-            .show(ctx, |ui| {
+        let dismiss =
+            modal(ctx, t, "lifecycle-details", if compact { 14 } else { 22 }).show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 72.0).min(488.0));
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                 let title = row(ui, if compact { 52.0 } else { 68.0 });
                 let p = ui.painter();
                 let at = title.left_center() - vec2(0.0, 3.0);
-                let (glyph, color) = process_icon(&record.name, t);
                 let logo = at + vec2(19.0, 0.0);
-                p.rect_filled(
-                    Rect::from_center_size(logo, vec2(38.0, 38.0)),
-                    10,
-                    color.gamma_multiply(0.12),
-                );
-                icon(p, logo, glyph, 24.0, color);
+                process_icon(p, logo, &record.name, t, Some(38.0));
                 clipped(
                     p,
                     at + vec2(52.0, -11.0),

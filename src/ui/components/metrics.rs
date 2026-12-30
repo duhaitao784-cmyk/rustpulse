@@ -1,4 +1,4 @@
-use super::{action, icon, panel, row};
+use super::{Overview, icon};
 use crate::{
     model::Metrics,
     ui::{
@@ -6,9 +6,7 @@ use crate::{
         theme::{Theme, strong},
     },
 };
-use egui::{
-    Align2, Color32, FontId, Mesh, Painter, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
-};
+use egui::{Align2, Color32, FontId, Mesh, Painter, Rect, Shape, Stroke, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -32,7 +30,7 @@ impl Resource {
 
     pub fn color(self, t: Theme) -> Color32 {
         match self {
-            Self::Cpu => t.blue,
+            Self::Cpu => t.accent,
             Self::Memory => t.purple,
             Self::Disk => t.green,
             Self::Network => t.amber,
@@ -121,18 +119,15 @@ pub fn metric_cards(
     live: &LiveView,
     selected: Option<Resource>,
 ) -> Option<Resource> {
-    let columns = if ui.available_width() >= 660.0 { 4 } else { 2 };
-    let height = if columns == 4 { 122.0 } else { 82.0 };
-    let gap = 12.0;
-    let bounds = row(
-        ui,
-        if columns == 4 {
-            height
-        } else {
-            height * 2.0 + gap
-        },
-    );
-    let width = (bounds.width() + gap) / columns as f32 - gap;
+    let short = selected.is_some() && ui.available_height() < 460.0;
+    let narrow = !short && ui.available_width() < 640.0;
+    let strip = if short {
+        Overview::new(ui, theme, 4, 1, 60.0)
+    } else if narrow {
+        Overview::new(ui, theme, 2, 2, 72.0)
+    } else {
+        Overview::new(ui, theme, 4, 1, 112.0)
+    };
     let mut clicked = None;
     let p = ui.painter();
     for (index, (resource, glyph)) in [
@@ -144,49 +139,89 @@ pub fn metric_cards(
     .into_iter()
     .enumerate()
     {
-        let at = bounds.min
-            + vec2(
-                (index % columns) as f32 * (width + gap),
-                (index / columns) as f32 * (height + gap),
-            );
-        let rect = Rect::from_min_size(at, vec2(width, height));
         let color = resource.color(theme);
-        let response = action(ui, rect, ("metric", resource));
-        panel(p, rect, theme);
-        if Some(resource) == selected || response.hovered() || response.has_focus() {
-            p.rect_stroke(rect, 12, Stroke::new(1.5, color), StrokeKind::Inside);
+        let response = strip.item(
+            ui,
+            index,
+            ("metric", resource),
+            (Some(resource) == selected).then_some(color),
+        );
+        let rect = response.rect;
+        let current = resource.current(live);
+        let (value, unit) = resource.formatted(current);
+        if response.clicked() {
+            clicked = Some(resource);
         }
-        let y = if columns == 4 { 26.0 } else { 22.0 };
-        icon(p, at + vec2(25.0, y), glyph, 20.0, color);
+        let mut tip = resource.description().to_owned();
+        if current.is_none() {
+            tip.push_str("\n等待有效采样，无法读取的指标显示为 —");
+        }
+        if selected.is_none() {
+            tip.push_str("\n点击查看性能曲线");
+        }
+        response.on_hover_text(tip);
+        if short {
+            // 高度有限时优先让主图和时间轴进入首屏。
+            let at = rect.center() - vec2(0.0, 11.0);
+            icon(p, at - vec2(16.0, 0.0), glyph, 16.0, color);
+            p.text(
+                at + vec2(10.0, 0.0),
+                Align2::CENTER_CENTER,
+                resource.name(),
+                strong(13.0),
+                theme.secondary,
+            );
+            p.text(
+                rect.center() + vec2(0.0, 10.0),
+                Align2::CENTER_CENTER,
+                format!("{value} {unit}"),
+                strong(14.0),
+                theme.fg,
+            );
+            continue;
+        }
+        let left = if rect.width() < 192.0 || narrow {
+            15.0
+        } else {
+            21.0
+        };
+        let at = rect.min + vec2(left, if narrow { 20.0 } else { 23.0 });
+        icon(p, at + vec2(9.0, 0.0), glyph, 19.0, color);
         p.text(
-            at + vec2(43.0, y),
+            at + vec2(25.0, 0.0),
             Align2::LEFT_CENTER,
             resource.name(),
             strong(14.0),
             theme.secondary,
         );
-        let current = resource.current(live);
-        let (value, unit) = resource.formatted(current);
+        let size = if narrow {
+            22.0
+        } else if rect.width() < 192.0 {
+            25.0
+        } else {
+            28.0
+        };
         let number = p.text(
-            at + vec2(16.0, y + 31.0),
+            at + vec2(0.0, if narrow { 26.0 } else { 29.0 }),
             Align2::LEFT_CENTER,
             value,
-            strong(if columns == 4 { 29.0 } else { 22.0 }),
+            strong(size),
             theme.fg,
         );
-        p.text(
-            number.right_center() + vec2(5.0, 4.0),
+        let unit = p.text(
+            number.right_center() + vec2(5.0, 3.0),
             Align2::LEFT_CENTER,
             unit,
             FontId::proportional(14.0),
             theme.secondary,
         );
-        let plot = if columns == 4 {
-            Rect::from_min_max(at + vec2(14.0, 72.0), rect.max - vec2(14.0, 10.0))
+        let plot = if narrow {
+            let x = (rect.left() + 124.0).max(unit.right() + 10.0);
+            Rect::from_min_max(pos2(x, rect.top() + 22.0), rect.max - vec2(left, 17.0))
         } else {
-            Rect::from_min_max(at + vec2(128.0, 27.0), rect.max - vec2(12.0, 15.0))
+            Rect::from_min_max(rect.min + vec2(left, 73.0), rect.max - vec2(left, 14.0))
         };
-        if plot.width() >= 50.0 {
+        if plot.width() >= 40.0 {
             let data = resource.series(live, 30.0);
             let peak = data.iter().map(|p| p.1).fold(0.0, f32::max);
             let low = data.iter().map(|p| p.1).fold(peak, f32::min);
@@ -204,17 +239,6 @@ pub fn metric_cards(
                 color,
             );
         }
-        if response.clicked() {
-            clicked = Some(resource);
-        }
-        let mut tip = resource.description().to_owned();
-        if current.is_none() {
-            tip.push_str("\n等待有效采样，无法读取的指标显示为 —");
-        }
-        if selected.is_none() {
-            tip.push_str("\n点击查看性能曲线");
-        }
-        response.on_hover_text(tip);
     }
     clicked
 }
@@ -232,7 +256,7 @@ pub fn chart(
     let width = if rect.height() > 80.0 {
         2.3
     } else if rect.height() < 32.0 {
-        1.25
+        1.55
     } else {
         1.65
     };
@@ -257,7 +281,7 @@ pub fn chart(
             fill.add_triangle(n, n - 1, n + 1);
         }
         points.push(point);
-        fill.colored_vertex(point, color.gamma_multiply(0.25));
+        fill.colored_vertex(point, color.gamma_multiply(0.17));
         fill.colored_vertex(pos2(x, rect.bottom()), Color32::TRANSPARENT);
     }
     if let Some(&end) = points.last() {

@@ -95,6 +95,8 @@ fn missing_fields_are_explicit_and_small_window_reaches_the_last_row() {
     w.draw(vec![]);
     assert!(w.visible("系统运行时间").is_some());
     assert!(w.visible("WORKSTATION-42").is_some());
+    assert!(w.visible("处理器").is_some());
+    assert!(w.visible("核心与线程").unwrap().bottom() < w.visible("运行中").unwrap().top());
     assert!(w.visible("时区").is_none());
     w.scroll_down(egui::pos2(200.0, 153.0));
     assert!(w.visible("时区").is_some());

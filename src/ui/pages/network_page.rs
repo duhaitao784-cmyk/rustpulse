@@ -59,12 +59,21 @@ impl NetworkPage {
         self.list.rebuild(data);
         self.header(ui, t, live);
         let small = ui.available_height() < 390.0;
-        let gap = if small { 6.0 } else { 16.0 };
+        let gap = if small { 5.0 } else { 16.0 };
         ui.add_space(gap);
         self.categories(ui, t, small);
         ui.add_space(gap);
         let narrow = ui.available_width() < 690.0;
-        let bar = row(ui, if narrow { 80.0 } else { 38.0 });
+        let bar = row(
+            ui,
+            if !narrow {
+                38.0
+            } else if small {
+                70.0
+            } else {
+                80.0
+            },
+        );
         self.search(ui, bar, t, shortcuts);
         ui.add_space(gap);
         self.list.rebuild(data);
@@ -117,7 +126,7 @@ impl NetworkPage {
     }
 
     fn header(&self, ui: &mut Ui, t: Theme, live: &mut LiveView) {
-        let top = live.header(ui, Page::Network.title(), t);
+        let top = live.header(ui, Page::Network, t);
         let p = ui.painter();
         if !self.list.failures.is_empty() {
             let text = if self.list.failures.len() == 4 {

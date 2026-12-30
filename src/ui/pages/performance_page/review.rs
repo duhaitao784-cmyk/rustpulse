@@ -5,7 +5,8 @@ use crate::{
     model::Sample,
     ui::{
         LiveView,
-        components::{Resource, action, icon, page_title, row},
+        brand::Symbol,
+        components::{Resource, action, header_button, heading, icon, row},
         theme::{Theme, strong},
     },
 };
@@ -46,7 +47,6 @@ pub(super) fn entry(ui: &Ui, t: Theme, top: Rect, live: &LiveView) -> Option<Ins
 }
 
 fn button(ui: &Ui, t: Theme, top: Rect, back: bool) -> bool {
-    let rect = Rect::from_center_size(top.right_center() - vec2(55.0, 0.0), vec2(110.0, 34.0));
     let (glyph, label, hint) = if back {
         (icons::BROADCAST, "返回实时", "返回实时曲线并恢复刷新  Esc")
     } else {
@@ -56,29 +56,17 @@ fn button(ui: &Ui, t: Theme, top: Rect, back: bool) -> bool {
             "查看最近 10 分钟的采样和进程排行",
         )
     };
-    let click = action(ui, rect, ("review", back)).on_hover_text(hint);
-    let alpha = if click.hovered() || click.has_focus() {
-        0.23
-    } else {
-        0.13
-    };
-    ui.painter()
-        .rect_filled(rect, 8, t.accent.gamma_multiply(alpha));
-    icon(
-        ui.painter(),
-        rect.left_center() + vec2(21.0, 0.0),
+    header_button(
+        ui,
+        t,
+        top,
+        ("review", back),
         glyph,
-        19.0,
-        t.accent,
-    );
-    ui.painter().text(
-        rect.center() + vec2(11.0, 0.0),
-        Align2::CENTER_CENTER,
         label,
-        strong(14.0),
-        t.accent,
-    );
-    click.clicked()
+        Some(if back { t.accent } else { t.secondary }),
+    )
+    .on_hover_text(hint)
+    .clicked()
 }
 
 /// 时间点独立于队列索引。后台新样本到达时不改变正在查看的时刻。
@@ -130,14 +118,14 @@ impl Review {
                 self.select(ui, live.history[index].at);
             }
         }
-        let (top, title) = page_title(ui, "性能回溯", t);
+        let (top, title) = heading(ui, "性能回溯", Symbol::History, t);
         if button(ui, t, top, true) {
             return true;
         }
         let mut controls = top;
         controls.max.x -= 126.0;
         self.step_controls(ui, t, controls, live, index);
-        let compact = top.width() < 654.0;
+        let compact = top.width() < 680.0;
         let status = if self.expired {
             "原采样已过期，显示最早记录".to_owned()
         } else if live.error.is_some() {

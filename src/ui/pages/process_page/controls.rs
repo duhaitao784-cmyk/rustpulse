@@ -230,13 +230,9 @@ impl Panel {
 }
 
 fn identity(ui: &mut Ui, t: Theme, target: &Panel, compact: bool) {
-    use crate::ui::{
-        components::{icon, row},
-        theme::strong,
-    };
-    use egui::{FontId, Rect};
+    use crate::ui::{components::row, theme::strong};
+    use egui::FontId;
     let process = &target.process;
-    let (glyph, color) = super::process_icon(&process.name, t);
     let rect = row(ui, if compact { 50.0 } else { 68.0 });
     let size = if compact { 33.0 } else { 42.0 };
     let center = rect.left_center() + vec2(if compact { 25.0 } else { 33.0 }, 0.0);
@@ -244,12 +240,7 @@ fn identity(ui: &mut Ui, t: Theme, target: &Panel, compact: bool) {
     if !compact {
         p.rect_filled(rect, 10, t.surface);
     }
-    p.rect_filled(
-        Rect::from_center_size(center, vec2(size, size)),
-        8,
-        color.gamma_multiply(0.13),
-    );
-    icon(p, center, glyph, size * 0.65, color);
+    super::process_icon(p, center, &process.name, t, Some(size));
     let start = center + vec2(size / 2.0 + 11.0, 0.0);
     let font = strong(if compact { 14.0 } else { 17.0 });
     let mut job = egui::text::LayoutJob::simple_singleline(process.name.clone(), font, t.fg);

@@ -67,16 +67,21 @@ impl PerformancePage {
             }
             return;
         }
-        let top = live.header(ui, Page::Performance.title(), t);
+        let top = live.header(ui, Page::Performance, t);
         if let Some(at) = review::entry(ui, t, top, live) {
             self.open_review(ui, at);
         }
-        ui.add_space(20.0);
+        let gap = if ui.available_height() < 470.0 {
+            8.0
+        } else {
+            18.0
+        };
+        ui.add_space(gap);
         if let Some(selected) = metric_cards(ui, t, live, Some(self.selected)) {
             self.select(selected);
             ui.ctx().request_repaint();
         }
-        ui.add_space(20.0);
+        ui.add_space(gap);
         let height = ui.available_height() - 2.0;
         if matches!(self.selected, Resource::Disk | Resource::Network) {
             let title = if self.selected == Resource::Disk {
@@ -97,7 +102,7 @@ impl PerformancePage {
             return;
         }
 
-        let (main, details) = if ui.available_width() >= 800.0 {
+        let (main, details) = if ui.available_width() >= 800.0 && height >= 320.0 {
             let body = row(ui, height.max(440.0));
             let mid = body.center().x;
             (
@@ -105,7 +110,7 @@ impl PerformancePage {
                 Rect::from_min_max(pos2(mid + 8.0, body.top()), body.max),
             )
         } else {
-            let main = row(ui, 350.0);
+            let main = row(ui, height.clamp(268.0, 350.0));
             ui.add_space(16.0);
             (main, row(ui, 500.0))
         };
@@ -218,7 +223,10 @@ impl PerformancePage {
             }
         });
         let plot = Plot {
-            rect: Rect::from_min_max(card.min + vec2(64.0, 98.0), card.max - vec2(32.0, 120.0)),
+            rect: Rect::from_min_max(
+                card.min + vec2(64.0, if card.height() < 320.0 { 80.0 } else { 98.0 }),
+                card.max - vec2(32.0, 120.0),
+            ),
             label: title,
             resource,
             color,

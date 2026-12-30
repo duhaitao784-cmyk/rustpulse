@@ -70,12 +70,12 @@ impl ProcessPage {
         live: &mut LiveView,
         shortcuts: bool,
     ) -> Option<Resource> {
-        let top = live.header(ui, Page::Processes.title(), t);
+        let top = live.header(ui, Page::Processes, t);
         let field = if top.width() >= 400.0 {
-            let width = (top.width() - 218.0).min(290.0);
+            let width = (top.width() - if top.width() < 550.0 { 212.0 } else { 278.0 }).min(326.0);
             Rect::from_center_size(
                 top.right_center() - vec2(width / 2.0, 0.0),
-                vec2(width, 38.0),
+                vec2(width, 40.0),
             )
         } else {
             ui.add_space(10.0);
@@ -96,9 +96,9 @@ impl ProcessPage {
         }
         // 窗口较低时优先保证搜索框、表头和列表同时可见。
         let requested = if ui.available_height() >= 420.0 {
-            ui.add_space(20.0);
+            ui.add_space(18.0);
             let card = metric_cards(ui, t, live, None);
-            ui.add_space(20.0);
+            ui.add_space(12.0);
             card
         } else {
             ui.add_space(12.0);
@@ -127,8 +127,7 @@ impl ProcessPage {
         let height = (ui.available_height() - 2.0).max(192.0);
         let table = row(ui, height);
         let p = ui.painter();
-        panel(p, table, t);
-        let top = table.top() + 52.0;
+        let top = table.top() + if table.height() < 300.0 { 44.0 } else { 51.0 };
         self.toolbar(
             ui,
             Rect::from_min_max(table.min, pos2(table.right(), top)),
@@ -136,11 +135,12 @@ impl ProcessPage {
             live,
         );
         let (sort, ascending) = self.list.order();
+        panel(p, Rect::from_min_max(pos2(table.left(), top), table.max), t);
         let head = Rect::from_min_size(
-            pos2(table.left() + 1.0, top),
-            vec2(table.width() - 2.0, 39.0),
+            pos2(table.left() + 1.0, top + 1.0),
+            vec2(table.width() - 2.0, 37.0),
         );
-        p.rect_filled(head, 0, t.surface);
+        crate::ui::components::table_head(p, head, t);
 
         let columns = columns(head.width(), self.list.tree_mode);
         for &(column, start, end) in &columns {
@@ -223,68 +223,84 @@ impl ProcessPage {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
         let mut toggle = None;
-        scroll.show_rows(&mut viewport, 46.0, self.list.visible.len(), |ui, range| {
-            for i in range {
-                let entry = self.list.visible[i];
-                let process = &self.list.data[entry.index];
-                let rect = row(ui, 46.0);
-                let click = action(ui, rect, ("process", process.key));
-                let p = ui.painter();
-                if self.list.selected == Some(process.key) {
-                    p.rect_filled(rect, 0, t.accent.gamma_multiply(0.12));
-                } else if click.hovered() || click.has_focus() {
-                    p.rect_filled(rect, 0, t.surface);
-                }
-                if i > 0 {
-                    p.hline(rect.x_range(), rect.top(), t.border());
-                }
-                let cell = Rect::from_min_size(rect.min, vec2(columns[0].2, rect.height()));
-                let arrow = name::draw(ui, cell, process, self.list.tree_mode.then_some(entry), t);
-                draw_metrics(p, rect, process, columns, t);
-                if arrow.as_ref().is_some_and(egui::Response::clicked) {
-                    toggle = Some(process.key);
-                } else if click.secondary_clicked()
-                    || click.double_clicked()
-                    || arrow
-                        .as_ref()
-                        .is_some_and(egui::Response::secondary_clicked)
-                {
-                    self.list.selected = Some(process.key);
-                    self.controls.open(
-                        process,
-                        click
-                            .interact_pointer_pos()
-                            .or_else(|| ui.ctx().pointer_interact_pos())
-                            .unwrap_or(rect.center()),
-                        click.double_clicked(),
-                    );
-                    ui.ctx().request_repaint();
-                } else if click.clicked() {
-                    self.list.selected = if self.list.selected == Some(process.key) {
-                        None
-                    } else {
-                        Some(process.key)
-                    };
-                    ui.ctx().request_repaint();
-                }
-                if click.hovered()
-                    && !self.controls.is_open()
-                    && !arrow.is_some_and(|r| r.hovered())
-                {
-                    let mut tip = format!("{}  ·  PID {}", process.name, process.key.pid);
-                    if self.list.tree_mode
-                        && entry.depth > 0
-                        && let Some(pid) = process.parent_pid
+        // 用完整的行填满视口，避免底部出现半截进程名称。
+        let height = body.height() / (body.height() / 43.0).round().max(1.0);
+        scroll.show_rows(
+            &mut viewport,
+            height,
+            self.list.visible.len(),
+            |ui, range| {
+                for i in range {
+                    let entry = self.list.visible[i];
+                    let process = &self.list.data[entry.index];
+                    let rect = row(ui, height);
+                    let click = action(ui, rect, ("process", process.key));
+                    let p = ui.painter();
+                    if self.list.selected == Some(process.key) {
+                        p.rect_filled(rect, 0, t.brand.gamma_multiply(0.10));
+                        p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, height)), 0, t.brand);
+                    } else if click.hovered() || click.has_focus() {
+                        p.rect_filled(rect, 0, t.surface);
+                    }
+                    if i > 0 {
+                        p.hline(
+                            rect.left() + 16.0..=rect.right() - 16.0,
+                            rect.top(),
+                            t.divider(),
+                        );
+                    }
+                    let cell = Rect::from_min_size(rect.min, vec2(columns[0].2, rect.height()));
+                    let arrow =
+                        name::draw(ui, cell, process, self.list.tree_mode.then_some(entry), t);
+                    draw_metrics(p, rect, process, columns, t);
+                    if arrow.as_ref().is_some_and(egui::Response::clicked) {
+                        toggle = Some(process.key);
+                    } else if click.secondary_clicked()
+                        || click.double_clicked()
+                        || arrow
+                            .as_ref()
+                            .is_some_and(egui::Response::secondary_clicked)
                     {
-                        tip.push_str(&format!("\n父进程 PID {pid}  ·  第 {} 层", entry.depth + 1));
+                        self.list.selected = Some(process.key);
+                        self.controls.open(
+                            process,
+                            click
+                                .interact_pointer_pos()
+                                .or_else(|| ui.ctx().pointer_interact_pos())
+                                .unwrap_or(rect.center()),
+                            click.double_clicked(),
+                        );
+                        ui.ctx().request_repaint();
+                    } else if click.clicked() {
+                        self.list.selected = if self.list.selected == Some(process.key) {
+                            None
+                        } else {
+                            Some(process.key)
+                        };
+                        ui.ctx().request_repaint();
                     }
-                    if process.cpu_percent.is_none() || process.memory_bytes.is_none() {
-                        tip.push_str("\n刚启动或权限受限时，暂不可用的指标显示为 —");
+                    if click.hovered()
+                        && !self.controls.is_open()
+                        && !arrow.is_some_and(|r| r.hovered())
+                    {
+                        let mut tip = format!("{}  ·  PID {}", process.name, process.key.pid);
+                        if self.list.tree_mode
+                            && entry.depth > 0
+                            && let Some(pid) = process.parent_pid
+                        {
+                            tip.push_str(&format!(
+                                "\n父进程 PID {pid}  ·  第 {} 层",
+                                entry.depth + 1
+                            ));
+                        }
+                        if process.cpu_percent.is_none() || process.memory_bytes.is_none() {
+                            tip.push_str("\n刚启动或权限受限时，暂不可用的指标显示为 —");
+                        }
+                        click.on_hover_text(tip);
                     }
-                    click.on_hover_text(tip);
                 }
-            }
-        });
+            },
+        );
         // 等虚拟列表绘制结束再换行索引，避免当前范围在点击折叠后越界。
         if let Some(key) = toggle {
             self.list.toggle(key);
@@ -354,7 +370,11 @@ fn draw_metrics(
             center,
             Align2::CENTER_CENTER,
             value,
-            FontId::proportional(14.0),
+            if field == Column::Pid {
+                FontId::monospace(12.5)
+            } else {
+                FontId::proportional(14.0)
+            },
             foreground,
         );
     }

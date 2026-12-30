@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>资源提醒</title>
+  <path d="M13.1 3.3A6.8 6.8 0 0 0 5 10C5 14.8 2.5 15.4 2.5 17C2.5 17.6 3 18 4 18H19C20 18 20.5 17.5 20.5 17C20.5 15.4 18 14.5 18 11.2M9 21A3.7 3.7 0 0 0 14 21" fill="none" stroke="#104547" stroke-width="2.1" stroke-linecap="round"/>
+  <rect x="16" y="2" width="6" height="6" rx="1.5" fill="#DB6039"/>
+</svg>

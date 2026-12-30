@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <title>RustPulse · 系统脉搏</title>
+  <defs>
+    <mask id="signal" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="white"/>
+      <path d="M0 31H14L23 18.5 31.5 32.5 38 24.5H46" fill="none" stroke="black" stroke-width="5" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <path fill="#104547" mask="url(#signal)" d="M4 7Q4 3 8 3H34C49.8 3 58 11.2 58 23.8C58 33 53.2 39.5 45.2 42.4L59.9 60Q60.8 61.2 59.3 61.2H43Q41.2 61.2 40 59.6L27 44H20V58.8Q20 61.2 17.6 61.2H6.4Q4 61.2 4 58.8Z"/>
+  <rect fill="#DB6039" x="40" y="19" width="11" height="11" rx="2"/>
+</svg>

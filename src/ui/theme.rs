@@ -1,4 +1,5 @@
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Stroke};
+use fontique::{SourceCache, SourceId, SourceInfo, SourceKind};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]
@@ -8,10 +9,13 @@ pub struct Theme {
     pub panel: Color32,
     pub surface: Color32,
     pub line: Color32,
+    pub selected: Color32,
     pub fg: Color32,
     pub secondary: Color32,
     pub muted: Color32,
     pub accent: Color32,
+    pub symbol: Color32,
+    pub brand: Color32,
     pub blue: Color32,
     pub purple: Color32,
     pub green: Color32,
@@ -26,53 +30,128 @@ impl Theme {
             Color32::from_rgb(r, g, b)
         };
         Self {
-            bg: color(0xf4f6fa, 0x0e1117),
-            rail: color(0xffffff, 0x12161e),
-            panel: color(0xffffff, 0x171c25),
-            surface: color(0xf5f7fa, 0x1e2430),
-            line: color(0xdde2ea, 0x2a313d),
-            fg: color(0x182130, 0xf1f4fa),
-            secondary: color(0x465369, 0xc0c8d5),
-            muted: color(0x607088, 0x95a1b5),
-            accent: color(0xc74c13, 0xff884e),
-            blue: color(0x266bd5, 0x69a8ff),
-            purple: color(0x8651d6, 0xb699ff),
-            green: color(0x008667, 0x52d6ac),
-            amber: color(0xc17008, 0xffb65c),
-            danger: color(0xbe303b, 0xff8185),
+            bg: color(0xfaf9f5, 0x262624),
+            rail: color(0xf1efe8, 0x1f1f1d),
+            panel: color(0xfffefa, 0x30302e),
+            surface: color(0xf5f4ee, 0x393936),
+            line: color(0xe1ded5, 0x494944),
+            selected: color(0xe5e2d9, 0x3b3b37),
+            fg: color(0x282721, 0xf4f2eb),
+            secondary: color(0x4f4e47, 0xd0cfc5),
+            muted: color(0x66645c, 0xaaa99f),
+            accent: color(0xa3492e, 0xee9979),
+            symbol: color(0x104547, 0xb5e2d8),
+            brand: color(0xdb6039, 0xff9164),
+            blue: color(0x41688b, 0x94bce0),
+            purple: color(0x6c5c90, 0xbfabeb),
+            green: color(0x24705a, 0x80c9a9),
+            amber: color(0x8f5810, 0xe6b56b),
+            danger: color(0xb02e30, 0xff958b),
         }
     }
 
     pub fn border(self) -> Stroke {
         Stroke::new(1.0, self.line)
     }
+
+    pub fn divider(self) -> Stroke {
+        Stroke::new(1.0, self.line.gamma_multiply(0.65))
+    }
+
+    /// 同时指定标题栏底色和文字颜色，避免启动时系统深色底配上浅色主题的黑字。
+    #[cfg(windows)]
+    pub fn apply_title_bar(self, window: &winit::window::Window) {
+        use winit::platform::windows::{Color, WindowExtWindows};
+        let rgb = |c: Color32| Color::from_rgb(c.r(), c.g(), c.b());
+        window.set_title_background_color(Some(rgb(self.bg)));
+        window.set_title_text_color(rgb(self.fg));
+    }
 }
 
-pub fn install_fonts(ctx: &Context) {
+pub fn install(ctx: &Context) {
+    install_fonts(ctx);
+    // 原生控件、选择区和悬浮提示也使用页面的配色。
+    for mode in [egui::Theme::Light, egui::Theme::Dark] {
+        let t = Theme::new(mode == egui::Theme::Dark);
+        ctx.style_mut_of(mode, |style| {
+            let v = &mut style.visuals;
+            v.panel_fill = t.bg;
+            v.window_fill = t.panel;
+            v.window_stroke = t.border();
+            v.faint_bg_color = t.surface;
+            v.extreme_bg_color = t.rail;
+            v.weak_text_color = Some(t.muted);
+            v.hyperlink_color = t.accent;
+            v.selection.bg_fill = t.brand.gamma_multiply(0.28);
+            v.selection.stroke = Stroke::new(1.0, t.accent);
+            v.text_cursor.stroke.color = t.accent;
+            v.warn_fg_color = t.amber;
+            v.error_fg_color = t.danger;
+            v.menu_corner_radius = 10.into();
+            v.popup_shadow = egui::epaint::Shadow {
+                offset: [0, 5],
+                blur: 18,
+                spread: 1,
+                color: Color32::from_black_alpha(if v.dark_mode { 68 } else { 24 }),
+            };
+            let widgets = &mut v.widgets;
+            for (widget, fill, ink) in [
+                (&mut widgets.noninteractive, t.panel, t.fg),
+                (&mut widgets.inactive, t.surface, t.secondary),
+                (&mut widgets.hovered, t.selected, t.fg),
+                (&mut widgets.active, t.selected, t.accent),
+                (&mut widgets.open, t.surface, t.fg),
+            ] {
+                widget.bg_fill = fill;
+                widget.weak_bg_fill = fill;
+                widget.bg_stroke = t.border();
+                widget.fg_stroke.color = ink;
+                widget.corner_radius = 8.into();
+            }
+        });
+    }
+}
+
+fn install_fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     let mut strong = Vec::new();
+    let mut serif = Vec::new();
     if let Some(windows) = std::env::var_os("WINDIR") {
         let dir = PathBuf::from(windows).join("Fonts");
-        for file in ["seguisb.ttf", "msyhbd.ttc"] {
-            if let Ok(bytes) = std::fs::read(dir.join(file)) {
-                fonts
-                    .font_data
-                    .insert(file.into(), FontData::from_owned(bytes).into());
-                strong.push(file.into());
+        // 借用系统字体映射，避免为几个标题把整套汉字字形复制到堆上。
+        let mut cache = SourceCache::default();
+        let mut load = |file: &str| {
+            let path = SourceKind::Path(dir.join(file).into());
+            let data = cache.get(&SourceInfo::new(SourceId::new(), path))?;
+            let mut font = FontData::from_blob(data.into_raw_parts().0, 0);
+            if file == "NotoSerifSC-VF.ttf" {
+                font.tweak.coords.push(b"wght", 620.0);
             }
-        }
-        if let Ok(bytes) = std::fs::read(dir.join("segoeui.ttf")) {
-            fonts
-                .font_data
-                .insert("segoe".into(), FontData::from_owned(bytes).into());
-            fonts
-                .families
-                .entry(FontFamily::Proportional)
-                .or_default()
-                .insert(0, "segoe".into());
+            fonts.font_data.insert(file.into(), font.into());
+            Some(file.to_owned())
+        };
+        strong.extend(
+            ["seguisb.ttf", "msyhbd.ttc"]
+                .into_iter()
+                .filter_map(&mut load),
+        );
+        serif.extend(load("georgiab.ttf"));
+        serif.extend(load("NotoSerifSC-VF.ttf").or_else(|| load("simsun.ttc")));
+        for (family, file) in [
+            (FontFamily::Proportional, "msyh.ttc"),
+            (FontFamily::Proportional, "segoeui.ttf"),
+            (FontFamily::Monospace, "CascadiaMono.ttf"),
+        ] {
+            if let Some(name) = load(file) {
+                fonts.families.entry(family).or_default().insert(0, name);
+            }
         }
     }
     strong.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
+    serif.extend(strong.iter().cloned());
+    fonts
+        .families
+        .insert(FontFamily::Name("serif".into()), serif);
     fonts
         .families
         .insert(FontFamily::Name("strong".into()), strong);
@@ -89,4 +168,8 @@ pub fn install_fonts(ctx: &Context) {
 
 pub fn strong(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("strong".into()))
+}
+
+pub fn serif(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("serif".into()))
 }

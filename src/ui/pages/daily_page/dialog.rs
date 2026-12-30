@@ -1,10 +1,11 @@
-use super::{
-    DailyPage, Day, Entry, Metric, Theme, action, clock, cpu_percent, cpu_time, icon, memory, row,
-    strong,
+use super::{DailyPage, Day, Entry, Metric, Theme, clock, cpu_percent, cpu_time, memory, row};
+use crate::ui::{
+    components::{action, modal},
+    pages::process_page::process_icon,
+    theme::{serif, strong},
 };
-use crate::ui::pages::process_page::process_icon;
 use chrono::{DateTime, Local};
-use egui::{Align2, Context, FontId, Frame, Modal, Rect, Ui, pos2, vec2};
+use egui::{Align2, Context, FontId, Rect, Ui, pos2, vec2};
 
 pub(super) struct Detail {
     name: String,
@@ -66,16 +67,6 @@ fn integral(byte_us: u128) -> String {
     }
 }
 
-fn modal(ctx: &Context, t: Theme, id: &'static str) -> Modal {
-    Modal::new(egui::Id::unique(id)).frame(
-        Frame::popup(&ctx.global_style())
-            .inner_margin(18)
-            .corner_radius(14)
-            .fill(t.panel)
-            .stroke(t.border()),
-    )
-}
-
 impl DailyPage {
     pub(super) fn dialog(&mut self, ctx: &Context, t: Theme) -> Option<bool> {
         if self.confirm_save {
@@ -93,10 +84,10 @@ impl DailyPage {
                     "开启保存",
                 )
             };
-            let dialog = modal(ctx, t, "daily-retention").show(ctx, |ui| {
+            let dialog = modal(ctx, t, "daily-retention", 18).show(ctx, |ui| {
                 ui.set_width(416.0_f32.min(ctx.content_rect().width() - 70.0));
                 ui.spacing_mut().item_spacing.y = 12.0;
-                ui.label(egui::RichText::new(heading).font(strong(19.0)).color(t.fg));
+                ui.label(egui::RichText::new(heading).font(serif(20.0)).color(t.fg));
                 ui.label(egui::RichText::new(note).size(14.0).color(t.secondary));
                 ui.label(
                     egui::RichText::new(r"%LOCALAPPDATA%\RustPulse\daily-v1.json")
@@ -125,18 +116,12 @@ impl DailyPage {
             }
         } else if let Some(detail) = &self.detail {
             let compact = ctx.content_rect().height() < 450.0;
-            let dialog = modal(ctx, t, "daily-detail").show(ctx, |ui| {
+            let dialog = modal(ctx, t, "daily-detail", 18).show(ctx, |ui| {
                 ui.set_width(484.0_f32.min(ctx.content_rect().width() - 70.0));
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                 let top = row(ui, if compact { 54.0 } else { 70.0 });
-                let (glyph, tint) = process_icon(&detail.name, t);
                 let logo = top.left_center() + vec2(19.0, -3.0);
-                ui.painter().rect_filled(
-                    Rect::from_center_size(logo, vec2(38.0, 38.0)),
-                    9,
-                    tint.gamma_multiply(0.12),
-                );
-                icon(ui.painter(), logo, glyph, 23.0, tint);
+                process_icon(ui.painter(), logo, &detail.name, t, Some(38.0));
                 let mut job = egui::text::LayoutJob::simple_singleline(
                     detail.name.clone(),
                     strong(18.0),

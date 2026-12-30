@@ -8,8 +8,8 @@ impl ProcessPage {
         let p = ui.painter();
         let compact = bar.width() < 580.0;
         let y = bar.center().y;
-        let left = self.view_switch(ui, t, bar.left() + 12.0, y, compact);
-        let mut right = bar.right() - 16.0;
+        let left = self.view_switch(ui, t, bar.left(), y, compact);
+        let mut right = bar.right() - 2.0;
         let tree = self.list.tree_mode;
         let total = self.list.data.len();
         let count = if tree && !self.list.query.trim().is_empty() {
@@ -36,7 +36,14 @@ impl ProcessPage {
                 FontId::proportional(13.0),
                 t.muted,
             );
-            right = time.left() - 16.0;
+            icon(
+                p,
+                time.left_center() - vec2(12.0, 0.0),
+                icons::CLOCK,
+                15.0,
+                t.muted,
+            );
+            right = time.left() - 40.0;
         }
         if tree {
             let labels = right - count.right() >= 204.0;
@@ -78,7 +85,7 @@ impl ProcessPage {
             pos2(left + (tabs[0] + tabs[1]) * 0.5, y),
             vec2(tabs[0] + tabs[1], 30.0),
         );
-        p.rect_filled(switch.expand(2.0), 8, t.bg);
+        p.rect_filled(switch.expand(2.0), 9, t.rail);
         for (tree, label, glyph, width) in [
             (false, "进程列表", icons::LIST_DASHES, tabs[0]),
             (true, "进程树", icons::TREE_STRUCTURE, tabs[1]),
@@ -93,8 +100,8 @@ impl ProcessPage {
             }
             let selected = self.list.tree_mode == tree;
             let color = if selected {
-                p.rect_filled(rect, 6, t.accent.gamma_multiply(0.15));
-                t.accent
+                p.rect(rect, 7, t.panel, t.border(), egui::StrokeKind::Inside);
+                t.fg
             } else if click.hovered() || click.has_focus() {
                 p.rect_filled(rect, 6, t.surface);
                 t.fg
@@ -102,13 +109,23 @@ impl ProcessPage {
                 t.secondary
             };
             if !compact {
-                icon(p, pos2(left + 17.0, y), glyph, 17.0, color);
+                icon(
+                    p,
+                    pos2(left + 17.0, y),
+                    glyph,
+                    17.0,
+                    if selected { t.accent } else { color },
+                );
             }
             p.text(
                 rect.center() + vec2(if compact { 0.0 } else { 11.0 }, 0.0),
                 Align2::CENTER_CENTER,
                 label,
-                strong(14.0),
+                if selected {
+                    strong(14.0)
+                } else {
+                    FontId::proportional(14.0)
+                },
                 color,
             );
             click.on_hover_text(if tree {

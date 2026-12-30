@@ -41,6 +41,23 @@ fn report(w: &mut Window, event: &Alert, elapsed: Duration) {
 }
 
 #[test]
+fn compact_bell_exposes_the_unread_count_on_hover_without_marking_it_read() {
+    let mut w = Window::open(crate::MIN_SIZE);
+    w.app.alerts.report.last_id = 123;
+    let bell = w
+        .ctx
+        .read_response(crate::ui::sidebar::page_id(Page::Alerts))
+        .unwrap();
+    w.draw(vec![Event::PointerMoved(bell.rect.center())]);
+    // 测试时钟每帧走 1/60 秒，等待悬浮提示出现。
+    for _ in 0..45 {
+        w.draw(vec![]);
+    }
+    assert!(w.visible("资源提醒 · 123 条未读  Ctrl+5").is_some());
+    assert_eq!(w.app.alerts.unread(), 123);
+}
+
+#[test]
 fn paused_view_gets_a_toast_and_review_opens_the_exact_memory_sample() {
     let mut w = Window::open(crate::INITIAL_SIZE);
     let event = memory_event(&mut w);
@@ -80,7 +97,7 @@ fn paused_view_gets_a_toast_and_review_opens_the_exact_memory_sample() {
 fn session_settings_apply_only_after_confirmation_and_cancel_preserves_them() {
     for size in [crate::MIN_SIZE, crate::INITIAL_SIZE] {
         let mut w = Window::open(size);
-        w.click(icons::BELL);
+        w.click_page(Page::Alerts);
         assert_eq!(w.app.page, Page::Alerts);
         assert!(w.visible("暂无持续高占用提醒").is_some());
         w.click("提醒设置");

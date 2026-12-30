@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>进程追踪</title>
+  <g fill="none" stroke="#104547" stroke-width="2.1" stroke-linecap="round">
+    <path d="M6 8V16M6 15C7.7 10.8 18 13.2 18 7"/>
+    <circle cx="6" cy="5" r="3"/>
+    <circle cx="6" cy="19" r="3"/>
+  </g>
+  <rect x="15" y="2" width="6" height="6" rx="1.5" fill="#DB6039"/>
+</svg>

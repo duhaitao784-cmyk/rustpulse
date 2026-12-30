@@ -14,6 +14,7 @@ pub(super) fn show(
     selected: &mut Option<usize>,
 ) {
     let p = ui.painter();
+    let color = Resource::Cpu.color(t);
     p.text(
         card.min + vec2(20.0, 32.0),
         Align2::LEFT_CENTER,
@@ -47,13 +48,13 @@ pub(super) fn show(
         } else {
             0.10
         };
-        p.rect_filled(button, 6, t.blue.gamma_multiply(alpha));
+        p.rect_filled(button, 6, color.gamma_multiply(alpha));
         p.text(
             button.center(),
             Align2::CENTER_CENTER,
             "查看总体",
             strong(13.0),
-            t.blue,
+            color,
         );
         if response.clicked() {
             *selected = None;
@@ -111,7 +112,7 @@ pub(super) fn show(
                         rect,
                         6,
                         if active || hover {
-                            t.blue.gamma_multiply(0.12)
+                            color.gamma_multiply(0.12)
                         } else {
                             t.surface
                         },
@@ -120,7 +121,7 @@ pub(super) fn show(
                         p.rect_stroke(
                             rect,
                             6,
-                            Stroke::new(if active { 1.5 } else { 1.0 }, t.blue),
+                            Stroke::new(if active { 1.5 } else { 1.0 }, color),
                             StrokeKind::Inside,
                         );
                     }
@@ -142,12 +143,12 @@ pub(super) fn show(
                         Align2::RIGHT_CENTER,
                         value,
                         strong(font_size),
-                        t.blue,
+                        color,
                     );
                     let plot =
                         Rect::from_min_max(rect.min + vec2(8.0, 25.0), rect.max - vec2(8.0, 7.0));
                     let points = live.series(seconds as f32, |m| *m.logical_cpus.get(i)?);
-                    chart(p, plot, &points, seconds as f32, 0.0..=100.0, t.blue);
+                    chart(p, plot, &points, seconds as f32, 0.0..=100.0, color);
                     let hint = if active {
                         "点击查看总体"
                     } else {

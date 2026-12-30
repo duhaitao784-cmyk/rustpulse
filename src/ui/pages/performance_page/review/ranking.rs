@@ -122,8 +122,7 @@ pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, sample: &Sample, resource: Res
             strong(14.0),
             if i < 3 { color } else { t.muted },
         );
-        let (glyph, fg) = process_icon(&process.name, t);
-        icon(p, pos2(l + 49.0, y), glyph, 18.0, fg);
+        process_icon(p, pos2(l + 49.0, y), &process.name, t, None);
         let mut job = egui::text::LayoutJob::simple_singleline(
             process.name.to_string(),
             FontId::proportional(14.0),

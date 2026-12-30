@@ -46,6 +46,12 @@ fn port_uses_exact_local_numbers_and_keeps_each_protocol_and_owner() {
         search(&mut w, "8080");
         assert!(w.visible("2 条记录  ·  2 个进程").is_some());
         assert!(w.visible("Code.exe").is_some());
+        if size == crate::MIN_SIZE {
+            let footer = w.visible("IPv6").unwrap().top();
+            for address in ["127.0.0.1:8080", "[::1]:8080"] {
+                assert!(w.visible(address).unwrap().bottom() < footer);
+            }
+        }
         assert!(w.visible("18080").is_none());
         assert!(w.visible("chrome.exe").is_none());
         w.click("IPv6");
@@ -65,7 +71,7 @@ fn port_uses_exact_local_numbers_and_keeps_each_protocol_and_owner() {
         assert!(w.visible("1 条记录  ·  1 个进程").is_some());
         w.key(Key::Num1, Modifiers::CTRL);
         assert!(w.visible("4 个进程").is_some());
-        w.click(icons::NETWORK);
+        w.click_page(Page::Network);
         assert!(w.visible("52341").is_some());
         w.key(Key::Escape, Modifiers::NONE);
         assert!(w.visible("5 条记录  ·  4 个进程").is_some());

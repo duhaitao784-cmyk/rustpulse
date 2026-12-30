@@ -19,14 +19,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(INITIAL_SIZE)
             .with_min_inner_size(MIN_SIZE)
-            .with_icon(icon.clone()),
+            .with_icon(icon),
         ..Default::default()
     };
 
     eframe::run_native(
         "RustPulse",
         options,
-        Box::new(move |cc| Ok(Box::new(app::RustPulse::new(cc, icon)))),
+        Box::new(|cc| Ok(Box::new(app::RustPulse::new(cc)))),
     )?;
     Ok(())
 }

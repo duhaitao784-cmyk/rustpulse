@@ -1,11 +1,10 @@
 use super::{AlertsPage, Rules, Theme};
 use crate::ui::{
-    components::{action, icon, row},
-    theme::strong,
+    components::{action, icon, modal, row},
+    theme::{serif, strong},
 };
 use egui::{
-    Align2, Context, FontId, Frame, Modal, Rect, ScrollArea, Stroke, StrokeKind, TextEdit, Ui,
-    pos2, vec2,
+    Align2, Context, FontId, Frame, Rect, ScrollArea, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
 use egui_phosphor::regular as icons;
 
@@ -21,87 +20,79 @@ impl AlertsPage {
     pub fn settings(&mut self, ctx: &Context, t: Theme) -> Option<(Rules, bool)> {
         let editor = self.editor.as_mut()?;
         let bounds = ctx.content_rect();
-        let dialog = Modal::new(egui::Id::unique("alert-settings"))
-            .frame(
-                Frame::popup(&ctx.global_style())
-                    .inner_margin(21)
-                    .corner_radius(15)
-                    .fill(t.panel)
-                    .stroke(t.border()),
-            )
-            .show(ctx, |ui| {
-                ui.set_width((bounds.width() - 76.0).min(545.0));
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let head = row(ui, 31.0);
-                icon(
-                    ui.painter(),
-                    head.left_center() + vec2(12.0, 0.0),
-                    icons::SLIDERS_HORIZONTAL,
-                    23.0,
-                    t.accent,
-                );
-                ui.painter().text(
-                    head.left_center() + vec2(35.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    "设置提醒规则",
-                    strong(20.0),
-                    t.fg,
-                );
-                let restore =
-                    Rect::from_center_size(head.right_center() - vec2(43.0, 0.0), vec2(86.0, 28.0));
-                if button(ui, t, restore, "恢复默认", false) {
-                    *editor = Editor::new(Rules::default());
-                    ctx.request_repaint();
+        let dialog = modal(ctx, t, "alert-settings", 21).show(ctx, |ui| {
+            ui.set_width((bounds.width() - 76.0).min(545.0));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let head = row(ui, 31.0);
+            icon(
+                ui.painter(),
+                head.left_center() + vec2(12.0, 0.0),
+                icons::SLIDERS_HORIZONTAL,
+                23.0,
+                t.accent,
+            );
+            ui.painter().text(
+                head.left_center() + vec2(35.0, 0.0),
+                Align2::LEFT_CENTER,
+                "设置提醒规则",
+                serif(20.0),
+                t.fg,
+            );
+            let restore =
+                Rect::from_center_size(head.right_center() - vec2(43.0, 0.0), vec2(86.0, 28.0));
+            if button(ui, t, restore, "恢复默认", false) {
+                *editor = Editor::new(Rules::default());
+                ctx.request_repaint();
+            }
+            ui.add_space(9.0);
+            ScrollArea::vertical()
+                .id_salt("alert-settings-content")
+                .max_height((bounds.height() - 175.0).max(155.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| editor.fields(ui, t));
+            let settings = editor.values();
+            let hint = row(ui, 37.0);
+            let (message, color) = match settings {
+                Err(error) => (error, t.danger),
+                Ok(rules) if !rules.cpu_enabled && !rules.memory_enabled => {
+                    ("两项检测均已关闭，应用后将停止新提醒。", t.amber)
                 }
-                ui.add_space(9.0);
-                ScrollArea::vertical()
-                    .id_salt("alert-settings-content")
-                    .max_height((bounds.height() - 175.0).max(155.0))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| editor.fields(ui, t));
-                let settings = editor.values();
-                let hint = row(ui, 37.0);
-                let (message, color) = match settings {
-                    Err(error) => (error, t.danger),
-                    Ok(rules) if !rules.cpu_enabled && !rules.memory_enabled => {
-                        ("两项检测均已关闭，应用后将停止新提醒。", t.amber)
-                    }
-                    _ => (
-                        "任一指标达到阈值并持续指定时间后提醒，恢复前不重复提示。",
-                        t.muted,
-                    ),
-                };
-                ui.painter().text(
-                    hint.left_center(),
-                    Align2::LEFT_CENTER,
-                    message,
-                    FontId::proportional(13.0),
-                    color,
-                );
-                ui.add_space(6.0);
-                let footer = row(ui, 36.0);
-                let right = footer.right_center();
-                let cancel = Rect::from_center_size(right - vec2(287.0, 0.0), vec2(76.0, 36.0));
-                if button(ui, t, cancel, "取消", false) {
-                    return Some(None);
-                }
-                let session = Rect::from_center_size(right - vec2(185.0, 0.0), vec2(108.0, 36.0));
-                let save = Rect::from_center_size(right - vec2(60.0, 0.0), vec2(120.0, 36.0));
-                let (once, remember) = ui
-                    .add_enabled_ui(settings.is_ok(), |ui| {
-                        (
-                            button(ui, t, session, "仅本次应用", false),
-                            button(ui, t, save, "保存并应用", true),
-                        )
-                    })
-                    .inner;
-                if let Ok(rules) = settings
-                    && (once || remember)
-                {
-                    return Some(Some((rules, remember)));
-                }
-                None
-            });
+                _ => (
+                    "任一指标达到阈值并持续指定时间后提醒，恢复前不重复提示。",
+                    t.muted,
+                ),
+            };
+            ui.painter().text(
+                hint.left_center(),
+                Align2::LEFT_CENTER,
+                message,
+                FontId::proportional(13.0),
+                color,
+            );
+            ui.add_space(6.0);
+            let footer = row(ui, 36.0);
+            let right = footer.right_center();
+            let cancel = Rect::from_center_size(right - vec2(287.0, 0.0), vec2(76.0, 36.0));
+            if button(ui, t, cancel, "取消", false) {
+                return Some(None);
+            }
+            let session = Rect::from_center_size(right - vec2(185.0, 0.0), vec2(108.0, 36.0));
+            let save = Rect::from_center_size(right - vec2(60.0, 0.0), vec2(120.0, 36.0));
+            let (once, remember) = ui
+                .add_enabled_ui(settings.is_ok(), |ui| {
+                    (
+                        button(ui, t, session, "仅本次应用", false),
+                        button(ui, t, save, "保存并应用", true),
+                    )
+                })
+                .inner;
+            if let Ok(rules) = settings
+                && (once || remember)
+            {
+                return Some(Some((rules, remember)));
+            }
+            None
+        });
         if dialog.should_close() {
             self.editor = None;
         } else if let Some(choice) = dialog.inner {

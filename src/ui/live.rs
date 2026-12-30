@@ -1,12 +1,13 @@
 use super::{
-    components::{action, icon, page_title},
+    components::{action, page_title, status_chip},
+    pages::Page,
     theme::Theme,
 };
 use crate::{
     model::{Metrics, Sample, history},
     monitor::INTERVAL,
 };
-use egui::{Align2, FontId, Rect, Ui, vec2};
+use egui::{Rect, Stroke, StrokeKind, Ui};
 use egui_phosphor::regular as icons;
 use std::{collections::VecDeque, time::Instant};
 
@@ -62,12 +63,8 @@ impl LiveView {
             .min_by(|a, b| (a.0 - target).abs().total_cmp(&(b.0 - target).abs()))
     }
 
-    pub fn header(&mut self, ui: &mut Ui, title: &str, theme: Theme) -> Rect {
-        let (rect, title_rect) = page_title(ui, title, theme);
-        let badge = Rect::from_center_size(
-            title_rect.right_center() + vec2(58.0, 1.0),
-            vec2(92.0, 28.0),
-        );
+    pub fn header(&mut self, ui: &mut Ui, page: Page, theme: Theme) -> Rect {
+        let (rect, title_rect) = page_title(ui, page, theme);
         let status = if let Some(message) = self.error {
             (
                 icons::WARNING_CIRCLE,
@@ -98,6 +95,7 @@ impl LiveView {
             )
         };
         let (glyph, label, color, tip) = status;
+        let badge = status_chip(ui.painter(), title_rect, &label, Some(glyph), color);
         let enabled = self.error.is_none() && !self.history.is_empty();
         let response = if enabled {
             action(ui, badge, "live-toggle")
@@ -108,21 +106,10 @@ impl LiveView {
                 egui::Sense::hover(),
             )
         };
-        let p = ui.painter();
-        let opacity = if response.hovered() || response.has_focus() {
-            0.22
-        } else {
-            0.12
-        };
-        p.rect_filled(badge, 7, color.gamma_multiply(opacity));
-        icon(p, badge.left_center() + vec2(16.0, 0.0), glyph, 15.0, color);
-        p.text(
-            badge.center() + vec2(9.0, 0.0),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.0),
-            color,
-        );
+        if enabled && (response.hovered() || response.has_focus()) {
+            ui.painter()
+                .rect_stroke(badge, 14, Stroke::new(1.0, color), StrokeKind::Inside);
+        }
         if response.on_hover_text(tip).clicked() && enabled {
             self.paused = !self.paused;
             ui.ctx().request_repaint();

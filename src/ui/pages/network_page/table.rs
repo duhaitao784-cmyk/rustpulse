@@ -10,7 +10,7 @@ use crate::{
     },
     ui::{
         LiveView,
-        components::action,
+        components::{action, table_head},
         pages::process_page::process_icon,
         theme::{Theme, strong},
     },
@@ -36,15 +36,7 @@ impl NetworkPage {
         let top = area.top() + if short { 31.0 } else { 40.0 };
         let bottom = area.bottom() - if short { 28.0 } else { 39.0 };
         let head = Rect::from_min_max(area.min + vec2(1.0, 1.0), pos2(area.right() - 1.0, top));
-        p.rect_filled(
-            head,
-            egui::CornerRadius {
-                nw: 11,
-                ne: 11,
-                ..Default::default()
-            },
-            t.surface,
-        );
+        table_head(p, head, t);
         for &(col, x, w) in &cols {
             let cell = Rect::from_min_size(head.min + vec2(x, 0.0), vec2(w, head.height()));
             let click = action(ui, cell, ("network-sort", col));
@@ -99,7 +91,12 @@ impl NetworkPage {
             .id_salt("network-rows")
             .auto_shrink([false, false])
             .min_scrolled_height(0.0);
-        let height = if narrow { 56.0 } else { 46.0 };
+        let height = if narrow {
+            // 小窗口保留两条完整记录，地址仍独占一行。
+            (body.height() / 2.0).clamp(46.0, 56.0)
+        } else {
+            46.0
+        };
         let reveal = self
             .reveal_after
             .is_some_and(|at| ui.input(|i| i.time >= at));
@@ -136,7 +133,11 @@ impl NetworkPage {
                     p.rect_filled(rect, 0, t.surface);
                 }
                 if i > 0 {
-                    p.hline(rect.x_range(), rect.top(), t.border());
+                    p.hline(
+                        rect.left() + 15.0..=rect.right() - 15.0,
+                        rect.top(),
+                        t.divider(),
+                    );
                 }
                 draw_entry(p, rect, t, &cols, entry, data, narrow);
                 if click.double_clicked() || click.secondary_clicked() {
@@ -346,7 +347,7 @@ fn draw_entry(
 ) {
     let c = entry.socket;
     let y = if narrow {
-        rect.top() + 17.0
+        rect.center().y - 10.0
     } else {
         rect.center().y
     };
@@ -404,8 +405,7 @@ fn draw_entry(
                 let offset = if narrow {
                     0.0
                 } else {
-                    let (glyph, color) = process_icon(name, t);
-                    icon(p, at + vec2(10.0, 0.0), glyph, 18.0, color);
+                    process_icon(p, at + vec2(10.0, 0.0), name, t, None);
                     26.0
                 };
                 ellipsis(
@@ -427,14 +427,7 @@ fn draw_entry(
                 } else {
                     c.pid.to_string()
                 };
-                ellipsis(
-                    p,
-                    at,
-                    w - 2.0,
-                    &text,
-                    FontId::proportional(14.0),
-                    t.secondary,
-                );
+                ellipsis(p, at, w - 2.0, &text, FontId::monospace(12.5), t.secondary);
             }
         }
     }
@@ -444,7 +437,7 @@ fn draw_entry(
             .map_or_else(|| c.local.to_string(), |r| format!("{}  →  {r}", c.local));
         ellipsis(
             p,
-            rect.min + vec2(10.0, 39.0),
+            rect.left_center() + vec2(10.0, 11.0),
             rect.width() - 22.0,
             &endpoints,
             FontId::proportional(12.0),

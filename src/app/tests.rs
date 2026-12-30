@@ -6,6 +6,7 @@ use egui_phosphor::regular as icons;
 use std::time::{Duration, Instant, SystemTime};
 
 mod alerts;
+mod appearance;
 mod daily;
 mod history;
 mod lifecycle;
@@ -77,8 +78,7 @@ struct Window {
 impl Window {
     fn open(size: Vec2) -> Self {
         let ctx = egui::Context::default();
-        let icon = eframe::icon_data::from_png_bytes(crate::ICON).unwrap();
-        let mut app = RustPulse::init(&ctx, icon);
+        let mut app = RustPulse::init(&ctx);
         app.update_data(Ok(sample()));
         app.system = super::SystemPage::with_info(crate::model::system::SystemInfo {
             collected_at: "09:25:10".into(),
@@ -133,6 +133,15 @@ impl Window {
 
     fn click(&mut self, label: &str) {
         self.click_with(label, PointerButton::Primary);
+    }
+
+    fn click_page(&mut self, page: Page) {
+        let target = self
+            .ctx
+            .read_response(crate::ui::sidebar::page_id(page))
+            .unwrap_or_else(|| panic!("找不到导航按钮 {}", page.title()));
+        assert!(self.screen.contains_rect(target.rect));
+        self.click_at(target.rect.center(), PointerButton::Primary);
     }
 
     fn click_with(&mut self, label: &str, button: PointerButton) {
@@ -202,12 +211,14 @@ fn sidebar_and_shortcuts_switch_pages_in_both_layouts() {
     for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
         let mut window = Window::open(size);
         assert_eq!(window.app.page, Page::Processes);
-        window.click(icons::PULSE);
+        window.click_page(Page::Performance);
         assert_eq!(window.app.page, Page::Performance);
-        window.click(icons::MONITOR);
+        window.click_page(Page::System);
         assert_eq!(window.app.page, Page::System);
         assert!(window.visible("TEST-WORKSTATION").is_some());
         assert!(window.visible("系统运行时间").is_some());
+        window.click(icons::MOON);
+        assert!(window.app.dark);
         window.click(icons::SUN);
         assert!(!window.app.dark);
         window.key(Key::Num1, Modifiers::CTRL);

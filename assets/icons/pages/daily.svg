@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>资源排行</title>
+  <path d="M4 19V11M12 19V10M20 19V15" stroke="#104547" stroke-width="4.5" stroke-linecap="round"/>
+  <rect x="9.25" y="1.5" width="5.5" height="5.5" rx="1.35" fill="#DB6039"/>
+</svg>

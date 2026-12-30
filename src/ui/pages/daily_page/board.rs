@@ -1,8 +1,12 @@
 use super::{
-    DailyPage, Day, Entry, Metric, Theme, action, cpu_percent, cpu_time, dialog::Detail, icon,
-    memory, row, strong, tabs,
+    DailyPage, Day, Entry, Metric, Resource, Theme, cpu_percent, cpu_time, dialog::Detail, icon,
+    memory, row, tabs,
 };
-use crate::ui::{components::panel, pages::process_page::process_icon};
+use crate::ui::{
+    components::{action, panel},
+    pages::process_page::process_icon,
+    theme::strong,
+};
 use egui::{Align2, FontId, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 
@@ -11,7 +15,7 @@ impl DailyPage {
         let p = ui.painter();
         let small = area.height() < 345.0;
         let side = usize::from(ram);
-        let color = if ram { t.purple } else { t.blue };
+        let color = if ram { Resource::Memory } else { Resource::Cpu }.color(t);
         let (title, glyph) = if ram {
             ("内存占用榜", icons::MEMORY)
         } else {
@@ -202,13 +206,7 @@ impl DailyPage {
                     fg,
                 );
                 let logo = pos2(left + 61.0, y);
-                let (glyph, tint) = process_icon(&entry.name, t);
-                p.rect_filled(
-                    Rect::from_center_size(logo, vec2(31.0, 31.0)),
-                    8,
-                    tint.gamma_multiply(0.12),
-                );
-                icon(&p, logo, glyph, 19.0, tint);
+                process_icon(&p, logo, &entry.name, t, Some(31.0));
                 let text = pos2(left + 88.0, y - 8.5);
                 let width = end - text.x - 119.0;
                 let name_width = if let Some(key) = entry.key {

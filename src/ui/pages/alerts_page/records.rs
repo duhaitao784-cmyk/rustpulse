@@ -2,8 +2,9 @@ use super::{Alert, AlertsPage, Metric, Status, Theme, duration_label, style};
 use crate::{
     model::{alerts::NotificationResult, history::WINDOW},
     ui::{
-        components::{action, icon, panel, row},
-        pages::process_page::process_icon,
+        brand::Symbol,
+        components::{action, icon, panel, row, segment},
+        pages::{Page, process_page::process_icon},
         theme::strong,
     },
 };
@@ -37,12 +38,15 @@ impl AlertsPage {
         paused: bool,
     ) -> Option<(Metric, Instant)> {
         let narrow = ui.available_width() < 810.0;
-        let header = if ui.available_height() < 250.0 {
+        let short = ui.available_height() < 200.0;
+        let header = if short {
+            44.0
+        } else if ui.available_height() < 250.0 {
             48.0
         } else {
             58.0
         };
-        let minimum = if narrow { 185.0 } else { 200.0 };
+        let minimum = if narrow { 168.0 } else { 184.0 };
         let area = row(ui, (ui.available_height() - 2.0).max(minimum));
         let p = ui.painter();
         panel(p, area, t);
@@ -73,7 +77,7 @@ impl AlertsPage {
             );
         }
         let tabs = Rect::from_center_size(pos2(r - 101.0, y), vec2(202.0, 34.0));
-        p.rect_filled(tabs, 8, t.bg);
+        p.rect_filled(tabs, 9, t.rail);
         for (index, (kind, label)) in [
             (Filter::All, "全部"),
             (Filter::Active, "持续中"),
@@ -84,16 +88,14 @@ impl AlertsPage {
         {
             let at = tabs.left_center() + vec2(35.0 + index as f32 * 66.0, 0.0);
             let tab = Rect::from_center_size(at, vec2(64.0, 28.0));
-            let click = action(ui, tab, ("alerts-filter", kind));
-            let color = if kind == self.filter {
-                p.rect_filled(tab, 6, t.accent.gamma_multiply(0.15));
-                t.accent
-            } else if click.hovered() || click.has_focus() {
-                t.fg
-            } else {
-                t.muted
-            };
-            p.text(at, Align2::CENTER_CENTER, label, strong(13.0), color);
+            let click = segment(
+                ui,
+                t,
+                tab,
+                ("alerts-filter", kind),
+                label,
+                (kind == self.filter).then_some(t.accent),
+            );
             if click.clicked() {
                 self.filter = kind;
                 self.scroll_to_latest = true;
@@ -106,7 +108,11 @@ impl AlertsPage {
             .iter()
             .filter(|e| self.filter.includes(e.status))
             .collect();
-        let mut body = Rect::from_min_max(area.min + vec2(1.0, header), area.max - vec2(1.0, 39.0));
+        let footer_height = if short { 30.0 } else { 39.0 };
+        let mut body = Rect::from_min_max(
+            area.min + vec2(1.0, header),
+            area.max - vec2(1.0, footer_height),
+        );
         p.hline(l..=r, body.bottom(), t.border());
         let footer = if paused {
             "检测仍在继续，回溯时将恢复实时刷新"
@@ -117,13 +123,13 @@ impl AlertsPage {
         };
         icon(
             p,
-            pos2(l + 8.0, body.bottom() + 19.0),
+            pos2(l + 8.0, body.bottom() + footer_height * 0.5),
             icons::INFO,
             16.0,
             t.muted,
         );
         p.text(
-            pos2(l + 24.0, body.bottom() + 19.0),
+            pos2(l + 24.0, body.bottom() + footer_height * 0.5),
             Align2::LEFT_CENTER,
             footer,
             FontId::proportional(12.5),
@@ -158,17 +164,12 @@ impl AlertsPage {
                 if compact { 17.0 } else { 26.0 },
                 fg.gamma_multiply(0.11),
             );
-            icon(
-                p,
-                at,
-                if disabled {
-                    icons::BELL_SLASH
-                } else {
-                    icons::PULSE
-                },
-                if compact { 20.0 } else { 28.0 },
-                fg,
-            );
+            let side = if compact { 20.0 } else { 28.0 };
+            if disabled {
+                icon(p, at, icons::BELL_SLASH, side, fg);
+            } else {
+                Symbol::Page(Page::Performance).paint(p, at, side, fg, fg);
+            }
             p.text(
                 center + vec2(0.0, if compact { 7.0 } else { 16.0 }),
                 Align2::CENTER_CENTER,
@@ -290,14 +291,8 @@ fn draw_event(ui: &Ui, t: Theme, rect: Rect, event: &Alert, narrow: bool, availa
         state
     ));
     p.hline(l..=r - 18.0, rect.bottom(), t.border());
-    let (glyph, color) = process_icon(&event.name, t);
     let at = pos2(l + 16.0, if narrow { y - 22.0 } else { y });
-    p.rect_filled(
-        Rect::from_center_size(at, vec2(32.0, 32.0)),
-        8,
-        color.gamma_multiply(0.13),
-    );
-    icon(p, at, glyph, 20.0, color);
+    process_icon(p, at, &event.name, t, Some(32.0));
     let mut name =
         egui::text::LayoutJob::simple_singleline(event.name.to_string(), strong(14.0), t.fg);
     let end = r - if narrow { 170.0 } else { 649.0 };

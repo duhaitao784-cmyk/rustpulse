@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>网络连接</title>
+  <g fill="none" stroke="#104547" stroke-width="2" stroke-linejoin="round">
+    <path d="M12 7V12M5 16V14Q5 12 7 12H17Q19 12 19 14V16"/>
+    <rect x="2" y="16" width="6" height="5" rx="1.4"/>
+    <rect x="16" y="16" width="6" height="5" rx="1.4"/>
+  </g>
+  <rect x="8.5" y="2" width="7" height="6.5" rx="1.6" fill="#DB6039"/>
+</svg>

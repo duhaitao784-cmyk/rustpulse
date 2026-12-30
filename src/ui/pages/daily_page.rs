@@ -5,8 +5,8 @@ mod dialog;
 use crate::{
     model::daily::{Day, Entry, Metric, Report},
     ui::{
-        components::{action, icon, page_title, row, search_box},
-        theme::{Theme, strong},
+        components::{Resource, header_button, icon, page_title, row, search_box, segment},
+        theme::Theme,
     },
 };
 use chrono::{Local, NaiveDate};
@@ -148,7 +148,12 @@ impl DailyPage {
             let line = row(ui, 31.0);
             let area =
                 Rect::from_center_size(line.left_center() + vec2(89.0, 0.0), vec2(178.0, 31.0));
-            let accent = if self.narrow_memory { t.purple } else { t.blue };
+            let accent = if self.narrow_memory {
+                Resource::Memory
+            } else {
+                Resource::Cpu
+            }
+            .color(t);
             tabs(
                 ui,
                 t,
@@ -200,7 +205,7 @@ impl DailyPage {
     }
 
     fn header(&mut self, ui: &mut Ui, t: Theme) -> bool {
-        let (line, title) = page_title(ui, "资源排行榜", t);
+        let (line, title) = page_title(ui, super::Page::Daily, t);
         let dates =
             Rect::from_center_size(title.right_center() + vec2(82.0, 0.0), vec2(132.0, 34.0));
         let changed = tabs(
@@ -224,37 +229,13 @@ impl DailyPage {
                 t.secondary,
             );
         }
-        let save = Rect::from_center_size(line.right_center() - vec2(56.0, 0.0), vec2(112.0, 34.0));
-        let click = action(ui, save, "daily-storage");
         let saved = self.report.saving;
-        let label = if saved {
-            "已保存到本机"
+        let (glyph, label, color) = if saved {
+            (icons::CHECK_CIRCLE, "已保存到本机", t.green)
         } else {
-            "本机保存"
+            (icons::FLOPPY_DISK, "本机保存", t.secondary)
         };
-        let color = if saved { t.green } else { t.secondary };
-        let hover = click.hovered() || click.has_focus();
-        p.rect_filled(save, 8, if hover { t.surface } else { t.panel });
-        p.rect_stroke(save, 8, t.border(), egui::StrokeKind::Inside);
-        icon(
-            p,
-            save.left_center() + vec2(if saved { 17.0 } else { 24.0 }, 0.0),
-            if saved {
-                icons::CHECK_CIRCLE
-            } else {
-                icons::FLOPPY_DISK
-            },
-            18.0,
-            color,
-        );
-        p.text(
-            save.center() + vec2(11.0, 0.0),
-            Align2::CENTER_CENTER,
-            label,
-            strong(13.0),
-            color,
-        );
-        if click
+        if header_button(ui, t, line, "daily-storage", glyph, label, Some(color))
             .on_hover_text(if saved {
                 "管理保存在本机的今日和昨日汇总"
             } else {
@@ -304,23 +285,13 @@ fn tabs(
     value: &mut bool,
     accent: Color32,
 ) -> bool {
-    let p = ui.painter();
-    p.rect_filled(area, 9, t.surface);
+    ui.painter().rect_filled(area, 9, t.rail);
     let mut changed = false;
     for (i, label) in labels.into_iter().enumerate() {
         let at = area.center() + vec2((i as f32 - 0.5) * (area.width() * 0.5 - 2.0), 0.0);
         let rect = Rect::from_center_size(at, vec2(area.width() * 0.5 - 4.0, area.height() - 6.0));
         let selected = *value == (i == 1);
-        let click = action(ui, rect, (id, i));
-        let color = if selected {
-            p.rect_filled(rect, 7, accent.gamma_multiply(0.15));
-            accent
-        } else if click.hovered() || click.has_focus() {
-            t.fg
-        } else {
-            t.muted
-        };
-        p.text(at, Align2::CENTER_CENTER, label, strong(13.0), color);
+        let click = segment(ui, t, rect, (id, i), label, selected.then_some(accent));
         if click.clicked() && !selected {
             *value = i == 1;
             changed = true;

@@ -5,12 +5,12 @@ use crate::{
     model::system::SystemInfo,
     monitor::{INTERVAL, system},
     ui::{
-        components::{action, icon, page_title, panel, row},
-        pulse,
+        brand::Symbol,
+        components::{header_button, icon, page_title, panel, row, status_chip},
         theme::{Theme, strong},
     },
 };
-use egui::{Align2, FontId, Rect, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, FontId, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -60,7 +60,8 @@ impl SystemPage {
             self.refresh(ui.ctx().clone());
             ui.ctx().request_repaint();
         }
-        ui.add_space(20.0);
+        let short = ui.available_height() < 460.0;
+        ui.add_space(if short { 8.0 } else { 20.0 });
         let Some(info) = &self.info else {
             let rect = row(ui, 142.0);
             panel(ui.painter(), rect, t);
@@ -77,13 +78,13 @@ impl SystemPage {
             );
             return;
         };
-        banner(ui, t, info, system::uptime());
-        ui.add_space(18.0);
+        banner(ui, t, info, system::uptime(), short);
+        ui.add_space(if short { 8.0 } else { 18.0 });
         details::show(ui, t, info);
     }
 
     fn header(&self, ui: &mut Ui, t: Theme) -> bool {
-        let (bar, title) = page_title(ui, Page::System.title(), t);
+        let (bar, title) = page_title(ui, Page::System, t);
         let p = ui.painter();
         let (glyph, status, color) = if self.failed {
             (icons::WARNING_CIRCLE, "刷新失败", t.amber)
@@ -92,56 +93,22 @@ impl SystemPage {
         } else {
             (icons::CHECK_CIRCLE, "本机数据", t.green)
         };
-        let badge =
-            Rect::from_center_size(title.right_center() + vec2(57.0, 1.0), vec2(90.0, 28.0));
-        p.rect_filled(badge, 7, color.gamma_multiply(0.12));
-        icon(p, badge.left_center() + vec2(16.0, 0.0), glyph, 16.0, color);
-        p.text(
-            badge.center() + vec2(10.0, 0.0),
-            Align2::CENTER_CENTER,
-            status,
-            FontId::proportional(13.0),
-            color,
-        );
-
-        let button =
-            Rect::from_center_size(bar.right_center() - vec2(54.0, 0.0), vec2(108.0, 34.0));
-        let response = action(ui, button, "refresh-system-info");
+        status_chip(p, title, status, Some(glyph), color);
         let enabled = self.pending.is_none();
-        let hover = enabled && (response.hovered() || response.has_focus());
-        let ink = if hover {
-            t.accent
-        } else if enabled {
-            t.secondary
-        } else {
-            t.muted
-        };
-        p.rect(
-            button,
-            8,
-            if hover { t.surface } else { t.panel },
-            t.border(),
-            StrokeKind::Inside,
-        );
-        icon(
-            p,
-            button.left_center() + vec2(20.0, 0.0),
+        let response = header_button(
+            ui,
+            t,
+            bar,
+            "refresh-system-info",
             icons::ARROWS_CLOCKWISE,
-            17.0,
-            ink,
-        );
-        p.text(
-            button.center() + vec2(10.0, 0.0),
-            Align2::CENTER_CENTER,
             "刷新配置",
-            strong(14.0),
-            ink,
+            enabled.then_some(t.secondary),
         );
         if bar.width() >= 550.0
             && let Some(info) = &self.info
         {
             p.text(
-                button.left_center() - vec2(16.0, 0.0),
+                response.rect.left_center() - vec2(16.0, 0.0),
                 Align2::RIGHT_CENTER,
                 format!("配置更新于 {}", info.collected_at),
                 FontId::proportional(13.0),
@@ -173,40 +140,23 @@ fn format_uptime(seconds: Option<u64>) -> String {
     }
 }
 
-fn banner(ui: &mut Ui, t: Theme, info: &SystemInfo, uptime: Option<u64>) {
-    let wide = ui.available_width() >= 665.0;
-    let banner = row(ui, if wide { 142.0 } else { 160.0 });
+fn banner(ui: &mut Ui, t: Theme, info: &SystemInfo, uptime: Option<u64>, short: bool) {
+    // 在小窗口里左右并排显示设备和运行时间，首屏仍能看到处理器信息。
+    let compact = short || ui.available_width() < 665.0;
+    let banner = row(ui, if compact { 80.0 } else { 142.0 });
     let p = ui.painter();
     panel(p, banner, t);
-    if wide {
-        let wave = Rect::from_min_max(
-            banner.min + vec2(banner.width() * 0.38, 8.0),
-            banner.max + vec2(-2.0, 33.0),
-        );
-        let mut background = p.with_clip_rect(banner.shrink(3.0));
-        background.set_opacity(0.62);
-        pulse::paint(&background, wave);
-    } else {
-        p.hline(
-            banner.left() + 20.0..=banner.right() - 20.0,
-            banner.top() + 94.0,
-            t.border(),
-        );
-    }
-    let center = if wide {
-        banner.left_center() + vec2(58.0, 0.0)
-    } else {
-        banner.min + vec2(45.0, 47.0)
-    };
-    let side = if wide { 66.0 } else { 50.0 };
-    p.rect_filled(
-        Rect::from_center_size(center, vec2(side, side)),
-        14,
-        t.accent.gamma_multiply(0.12),
+    let divider = banner.right() - if compact { 168.0 } else { 248.0 };
+    let inset = if compact { 13.0 } else { 24.0 };
+    p.vline(
+        divider,
+        banner.top() + inset..=banner.bottom() - inset,
+        t.border(),
     );
-    icon(p, center, icons::DESKTOP_TOWER, side * 0.57, t.accent);
-    let start = center.x + side / 2.0 + if wide { 22.0 } else { 16.0 };
-    let end = banner.right() - if wide { 270.0 } else { 20.0 };
+    let center = banner.left_center() + vec2(if compact { 34.0 } else { 58.0 }, 0.0);
+    Symbol::Device.draw(p, center, if compact { 39.0 } else { 68.0 }, t);
+    let start = center.x + if compact { 31.0 } else { 55.0 };
+    let end = divider - if compact { 12.0 } else { 22.0 };
     for (i, value) in [info.host.as_deref(), info.device.as_deref()]
         .into_iter()
         .enumerate()
@@ -214,7 +164,7 @@ fn banner(ui: &mut Ui, t: Theme, info: &SystemInfo, uptime: Option<u64>) {
         let main = i == 0;
         let text = value.unwrap_or("—");
         let font = if main {
-            strong(if wide { 23.0 } else { 19.0 })
+            strong(if compact { 18.0 } else { 23.0 })
         } else {
             FontId::proportional(14.0)
         };
@@ -234,12 +184,8 @@ fn banner(ui: &mut Ui, t: Theme, info: &SystemInfo, uptime: Option<u64>) {
         }
         p.galley(rect.min, galley, color);
     }
-    let right = banner.right() - if wide { 28.0 } else { 20.0 };
-    let at = if wide {
-        pos2(right - 104.0, center.y - 19.0)
-    } else {
-        banner.left_bottom() + vec2(30.0, -33.0)
-    };
+    let right = banner.right() - if compact { 16.0 } else { 28.0 };
+    let at = pos2(right - 104.0, center.y - if compact { 15.0 } else { 19.0 });
     icon(p, at, icons::CLOCK, 18.0, t.green);
     p.text(
         at + vec2(15.0, 0.0),
@@ -248,12 +194,12 @@ fn banner(ui: &mut Ui, t: Theme, info: &SystemInfo, uptime: Option<u64>) {
         FontId::proportional(14.0),
         t.secondary,
     );
-    let y = if wide { center.y + 14.0 } else { at.y };
+    let y = center.y + 14.0;
     p.text(
         pos2(right, y),
         Align2::RIGHT_CENTER,
         format_uptime(uptime),
-        strong(if wide { 27.0 } else { 21.0 }),
+        strong(if compact { 18.5 } else { 27.0 }),
         t.fg,
     );
 }

@@ -2,31 +2,18 @@ use super::super::{format_cpu, format_memory, format_rate};
 use super::{Action, Intent, Panel, identity};
 use crate::ui::{
     LiveView,
-    components::{action, icon, row},
-    theme::{Theme, strong},
+    components::{Resource, action, icon, modal, row},
+    theme::{Theme, serif, strong},
 };
 use chrono::{DateTime, Local};
 use egui::{
-    Align2, Button, Color32, Context, FontId, Frame, Id, Label, Modal, Rect, RichText, ScrollArea,
-    Ui, pos2, vec2,
+    Align2, Button, Color32, Context, FontId, Label, Rect, RichText, ScrollArea, Ui, pos2, vec2,
 };
 use egui_phosphor::regular as icons;
 use std::time::{Duration, Instant};
 
-fn modal(ctx: &Context, t: Theme, name: &str) -> Modal {
-    Modal::new(Id::unique(name))
-        .frame(
-            Frame::popup(&ctx.global_style())
-                .inner_margin(21)
-                .corner_radius(15)
-                .fill(t.panel)
-                .stroke(t.border()),
-        )
-        .backdrop_color(Color32::from_black_alpha(143))
-}
-
 pub(super) fn confirm(ctx: &Context, t: Theme, target: &Panel) -> Option<Intent> {
-    let response = modal(ctx, t, "terminate-confirmation").show(ctx, |ui| {
+    let response = modal(ctx, t, "terminate-confirmation", 21).show(ctx, |ui| {
         ui.set_width(384.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         let heading = row(ui, 30.0);
@@ -41,7 +28,7 @@ pub(super) fn confirm(ctx: &Context, t: Theme, target: &Panel) -> Option<Intent>
             heading.left_center() + vec2(35.0, 0.0),
             Align2::LEFT_CENTER,
             "确认结束进程？",
-            strong(20.0),
+            serif(20.0),
             t.fg,
         );
         ui.add_space(15.0);
@@ -95,7 +82,7 @@ pub(super) fn details(
     live: &LiveView,
 ) -> Option<Intent> {
     let bounds = ctx.content_rect();
-    let response = modal(ctx, t, "process-details").show(ctx, |ui| {
+    let response = modal(ctx, t, "process-details", 21).show(ctx, |ui| {
         ui.set_width((bounds.width() - 72.0).min(488.0));
         ui.spacing_mut().item_spacing.y = 0.0;
         let heading = row(ui, 30.0);
@@ -103,7 +90,7 @@ pub(super) fn details(
             heading.left_center(),
             Align2::LEFT_CENTER,
             "进程详情",
-            strong(21.0),
+            serif(21.0),
             t.fg,
         );
         let status = if target.gone {
@@ -168,8 +155,12 @@ pub(super) fn details(
 fn metrics(ui: &mut Ui, t: Theme, target: &Panel) {
     let p = &target.process;
     let values = [
-        ("CPU", format_cpu(p.cpu_percent), t.blue),
-        ("内存", format_memory(p.memory_bytes), t.purple),
+        ("CPU", format_cpu(p.cpu_percent), Resource::Cpu.color(t)),
+        (
+            "内存",
+            format_memory(p.memory_bytes),
+            Resource::Memory.color(t),
+        ),
         ("读取 I/O", format_rate(p.read_bytes_sec), t.green),
         ("写入 I/O", format_rate(p.write_bytes_sec), t.amber),
     ];

@@ -15,9 +15,9 @@ pub struct RustPulse {
     monitor: Option<Monitor>,
     tracker: Option<Lifecycle>,
     live: ui::LiveView,
-    logo: egui::TextureHandle,
     page: Page,
     dark: bool,
+    collapsed: bool,
     processes: ProcessPage,
     performance: PerformancePage,
     network: NetworkPage,
@@ -29,8 +29,8 @@ pub struct RustPulse {
 }
 
 impl RustPulse {
-    pub fn new(cc: &eframe::CreationContext<'_>, icon: egui::IconData) -> Self {
-        let mut app = Self::init(&cc.egui_ctx, icon);
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut app = Self::init(&cc.egui_ctx);
         match Lifecycle::start() {
             Ok(tracker) => app.tracker = Some(tracker),
             Err(_) => app.lifecycle.report.error = Some("无法启动进程追踪，请重启 RustPulse"),
@@ -50,20 +50,16 @@ impl RustPulse {
         app
     }
 
-    fn init(ctx: &egui::Context, icon: egui::IconData) -> Self {
-        ctx.set_theme(egui::Theme::Dark);
-        ui::theme::install_fonts(ctx);
-        let image = egui::ColorImage::from_rgba_unmultiplied(
-            [icon.width as usize, icon.height as usize],
-            &icon.rgba,
-        );
+    fn init(ctx: &egui::Context) -> Self {
+        ctx.set_theme(egui::Theme::Light);
+        ui::theme::install(ctx);
         Self {
             monitor: None,
             tracker: None,
             live: ui::LiveView::default(),
-            logo: ctx.load_texture("rustpulse", image, egui::TextureOptions::LINEAR),
             page: Page::default(),
-            dark: true,
+            dark: false,
+            collapsed: false,
             processes: ProcessPage::default(),
             performance: PerformancePage::default(),
             network: NetworkPage::default(),
@@ -121,6 +117,11 @@ impl RustPulse {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
+        if ui::sidebar::can_toggle(ctx.content_rect().width())
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, Key::B))
+        {
+            self.collapsed = !self.collapsed;
+        }
         for (page, key) in Page::ALL.into_iter().zip([
             Key::Num1,
             Key::Num2,
@@ -146,7 +147,7 @@ impl eframe::App for RustPulse {
                 self.alerts.update(report);
             }
         }
-        let old = (self.page, self.dark);
+        let old = (self.page, self.dark, self.collapsed);
         if !self.show_about
             && !self.processes.blocks_shortcuts()
             && !self.alerts.editing()
@@ -156,12 +157,11 @@ impl eframe::App for RustPulse {
             self.shortcuts(ui.ctx());
         }
         let theme = Theme::new(self.dark);
-        self.show_about |= ui::status_bar(ui, theme);
-        ui::sidebar::show(
+        self.show_about |= ui::sidebar::show(
             ui,
-            self.logo.id(),
             &mut self.page,
             &mut self.dark,
+            &mut self.collapsed,
             theme,
             self.alerts.unread(),
         );
@@ -186,6 +186,12 @@ impl eframe::App for RustPulse {
             } else {
                 egui::Theme::Light
             });
+        }
+        #[cfg(windows)]
+        if (self.dark != old.1 || ui.ctx().cumulative_pass_nr() == 0)
+            && let Some(window) = _frame.winit_window()
+        {
+            Theme::new(self.dark).apply_title_bar(window);
         }
         let view_id = (
             self.page,
@@ -229,7 +235,7 @@ impl eframe::App for RustPulse {
                 !self.show_about,
             ),
         });
-        if old != (self.page, self.dark) {
+        if old != (self.page, self.dark, self.collapsed) {
             ui.ctx().request_repaint();
         }
         if let Some(ended) = self.processes.overlays(

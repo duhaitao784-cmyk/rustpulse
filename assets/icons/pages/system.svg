@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>系统信息</title>
+  <g fill="none" stroke="#104547" stroke-width="2.1" stroke-linecap="round">
+    <rect x="4.5" y="4.5" width="15" height="15" rx="3"/>
+    <path d="M9 2V4M15 2V4M20 9H22M20 15H22M9 20V22M15 20V22M2 9H4M2 15H4"/>
+  </g>
+  <rect x="8.5" y="8.5" width="7" height="7" rx="1.5" fill="#DB6039"/>
+</svg>

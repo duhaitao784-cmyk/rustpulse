@@ -5,12 +5,12 @@ mod table;
 use crate::{
     model::lifecycle::{Record, Report},
     ui::{
-        components::{action, icon, page_title, panel, row, search_box},
+        components::{Overview, action, icon, page_title, panel, row, search_box, status_chip},
         theme::{Theme, strong},
     },
 };
 use chrono::{DateTime, Local};
-use egui::{Align2, Color32, FontId, Rect, Stroke, StrokeKind, Ui, vec2};
+use egui::{Align2, Color32, FontId, Rect, Ui, vec2};
 use egui_phosphor::regular as icons;
 use std::{
     cmp::Reverse,
@@ -161,7 +161,7 @@ impl LifecyclePage {
     }
 
     fn header(&mut self, ui: &mut Ui, t: Theme, shortcuts: bool) -> bool {
-        let (area, title) = page_title(ui, "进程追踪", t);
+        let (area, title) = page_title(ui, super::Page::Lifecycle, t);
         let (label, color, glyph) = if self.hold.is_some() {
             ("已定格", t.amber, icons::PLAY)
         } else if self.report.error.is_some() {
@@ -172,17 +172,8 @@ impl LifecyclePage {
             ("启动中", t.muted, icons::CLOCK)
         };
         let p = ui.painter();
-        let chip = Rect::from_center_size(title.right_center() + vec2(53.0, 1.0), vec2(76.0, 26.0));
-        p.rect_filled(chip, 13, color.gamma_multiply(0.12));
-        icon(p, chip.left_center() + vec2(14.0, 0.0), glyph, 14.0, color);
-        p.text(
-            chip.center() + vec2(8.0, 0.0),
-            Align2::CENTER_CENTER,
-            label,
-            strong(13.0),
-            color,
-        );
-        if area.width() >= 730.0
+        let chip = status_chip(p, title, label, Some(glyph), color);
+        if area.width() >= 780.0
             && let Some(since) = self.report.since
         {
             let note = if let Some(hold) = &self.hold {
@@ -209,10 +200,16 @@ impl LifecyclePage {
             } else {
                 "定格当前列表，后台继续追踪"
             };
-            if action(ui, chip, "lifecycle-hold")
-                .on_hover_text(hint)
-                .clicked()
-            {
+            let response = action(ui, chip, "lifecycle-hold");
+            if response.hovered() || response.has_focus() {
+                p.rect_stroke(
+                    chip,
+                    14,
+                    egui::Stroke::new(1.0, color),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if response.on_hover_text(hint).clicked() {
                 if self.hold.is_some() {
                     self.resume();
                 } else {
@@ -247,81 +244,31 @@ impl LifecyclePage {
     }
 
     fn filters(&mut self, ui: &mut Ui, t: Theme, compact: bool) -> bool {
-        let narrow = ui.available_width() < 625.0;
-        let area = row(
-            ui,
-            if compact {
-                52.0
-            } else if narrow {
-                66.0
-            } else {
-                82.0
-            },
-        );
-        let gap = if narrow { 7.0 } else { 13.0 };
-        let width = (area.width() - 3.0 * gap) / 4.0;
-        let p = ui.painter();
+        let height = if compact {
+            52.0
+        } else if ui.available_width() < 625.0 {
+            66.0
+        } else {
+            82.0
+        };
+        let strip = Overview::new(ui, t, Filter::ALL.len(), 1, height);
         let mut changed = false;
         for (i, kind) in Filter::ALL.into_iter().enumerate() {
             let (label, glyph, color) = kind.style(t);
-            let count = self.counts[i].to_string();
-            let rect = Rect::from_min_size(
-                area.min + vec2(i as f32 * (width + gap), 0.0),
-                vec2(width, area.height()),
+            let click = strip.item(
+                ui,
+                i,
+                ("lifecycle-filter", kind),
+                (self.filter == kind).then_some(color),
             );
-            let click = action(ui, rect, ("lifecycle-filter", kind));
-            let selected = self.filter == kind;
-            let over = click.hovered() || click.has_focus();
-            panel(p, rect, t);
-            if selected || over {
-                p.rect(
-                    rect,
-                    12,
-                    color.gamma_multiply(if selected { 0.075 } else { 0.04 }),
-                    Stroke::new(1.0, color.gamma_multiply(if selected { 0.85 } else { 0.4 })),
-                    StrokeKind::Inside,
-                );
-            }
-            if narrow {
-                p.text(
-                    rect.center() - vec2(0.0, 11.0),
-                    Align2::CENTER_CENTER,
-                    label,
-                    strong(12.5),
-                    t.secondary,
-                );
-                p.text(
-                    rect.center() + vec2(0.0, 10.0),
-                    Align2::CENTER_CENTER,
-                    count,
-                    strong(18.0),
-                    color,
-                );
-            } else {
-                let at = rect.left_center() + vec2(if compact { 26.0 } else { 34.0 }, 0.0);
-                let size = if compact { 32.0 } else { 40.0 };
-                p.rect_filled(
-                    Rect::from_center_size(at, vec2(size, size)),
-                    10,
-                    color.gamma_multiply(0.13),
-                );
-                icon(p, at, glyph, size * 0.63, color);
-                let column = at + vec2(size * 0.5 + 13.0, 0.0);
-                p.text(
-                    column - vec2(0.0, if compact { 11.0 } else { 14.0 }),
-                    Align2::LEFT_CENTER,
-                    label,
-                    strong(13.0),
-                    t.secondary,
-                );
-                p.text(
-                    column + vec2(0.0, 10.0),
-                    Align2::LEFT_CENTER,
-                    count,
-                    strong(if compact { 18.0 } else { 24.0 }),
-                    t.fg,
-                );
-            }
+            strip.count(
+                ui.painter(),
+                click.rect,
+                label,
+                self.counts[i].to_string(),
+                glyph,
+                color,
+            );
             if click.clicked() {
                 self.filter = kind;
                 changed = true;
