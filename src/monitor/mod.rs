@@ -1,5 +1,6 @@
 mod alerts;
 mod collector;
+pub mod lifecycle;
 mod memory;
 mod network;
 pub mod system;

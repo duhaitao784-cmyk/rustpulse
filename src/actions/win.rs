@@ -9,15 +9,16 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            E_ACCESSDENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            E_ACCESSDENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
         },
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
             Threading::{
-                GetProcessTimes, IsProcessCritical, OpenProcess, PROCESS_ACCESS_RIGHTS,
-                PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-                PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
-                WaitForSingleObject,
+                GetExitCodeProcess, GetProcessTimes, IsProcessCritical, OpenProcess,
+                PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW,
+                TerminateProcess, WaitForSingleObject,
             },
         },
         UI::Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName},
@@ -42,7 +43,7 @@ fn open(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> Result<Owned<HANDLE>, Action
     }
 }
 
-fn creation_time(handle: HANDLE) -> Result<SystemTime, ActionError> {
+fn process_times(handle: HANDLE) -> Result<(FILETIME, FILETIME), ActionError> {
     let mut created = FILETIME::default();
     let mut exit = FILETIME::default();
     let mut kernel = FILETIME::default();
@@ -52,9 +53,13 @@ fn creation_time(handle: HANDLE) -> Result<SystemTime, ActionError> {
         GetProcessTimes(handle, &mut created, &mut exit, &mut kernel, &mut user)
             .map_err(map_error)?;
     }
+    Ok((created, exit))
+}
+
+fn timestamp(value: FILETIME) -> Result<SystemTime, ActionError> {
     // FILETIME 以 1601-01-01 为原点，每个单位为 100 纳秒。
     const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
-    let ticks = ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64;
+    let ticks = ((value.dwHighDateTime as u64) << 32) | value.dwLowDateTime as u64;
     let ticks = ticks
         .checked_sub(UNIX_EPOCH_TICKS)
         .ok_or(ActionError::Unverified)?;
@@ -64,6 +69,55 @@ fn creation_time(handle: HANDLE) -> Result<SystemTime, ActionError> {
             (ticks % 10_000_000) as u32 * 100,
         ))
         .ok_or(ActionError::Unverified)
+}
+
+fn creation_time(handle: HANDLE) -> Result<SystemTime, ActionError> {
+    timestamp(process_times(handle)?.0)
+}
+
+/// 只读计时句柄与进程实例一起存活。退出后通过原句柄查询，绝不按旧 PID 重开。
+pub(crate) struct ProcessClock {
+    handle: Owned<HANDLE>,
+    can_wait: bool,
+    pub created: SystemTime,
+}
+
+impl ProcessClock {
+    pub fn capture(pid: u32) -> Option<Self> {
+        // 部分系统进程只允许查询，不允许等待。保留可用的只读时间信息。
+        let (handle, can_wait) = match open(pid, PROCESS_SYNCHRONIZE) {
+            Ok(handle) => (handle, true),
+            Err(ActionError::Denied) => (open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?, false),
+            Err(_) => return None,
+        };
+        let created = creation_time(*handle).ok()?;
+        Some(Self {
+            handle,
+            can_wait,
+            created,
+        })
+    }
+
+    pub fn finished(&self) -> bool {
+        if self.can_wait {
+            // SAFETY: 保持 SYNCHRONIZE 句柄有效，只做零超时检查。
+            return unsafe { WaitForSingleObject(*self.handle, 0) == WAIT_OBJECT_0 };
+        }
+        // SAFETY: 句柄具备有限查询权限，输出指向局部变量。状态不明确时不认定已退出。
+        let mut status = 0;
+        unsafe {
+            GetExitCodeProcess(*self.handle, &mut status).is_ok() && status != STILL_ACTIVE.0 as u32
+        }
+    }
+
+    pub fn exited(&self) -> Option<SystemTime> {
+        if !self.finished() {
+            return None;
+        }
+        let (created, exit) = process_times(*self.handle).ok()?;
+        let end = timestamp(exit).ok()?;
+        (timestamp(created).ok()? == self.created && end >= self.created).then_some(end)
+    }
 }
 
 pub(super) fn started(pid: u32) -> Result<SystemTime, ActionError> {

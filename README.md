@@ -2,7 +2,7 @@
 
 RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysinfo` 和 Windows API 在后台每秒采集一次本机进程、资源和网络连接数据，用 `egui` 和 `eframe` 显示桌面窗口。
 
-**五个页面均使用本机数据。** 可以通过端口找到进程、查看详情、定位文件，或在确认后结束单个进程。进程持续占用过高的 CPU 或内存时，RustPulse 会自动提醒。采样、设备信息和提醒记录只保留在本机内存中，关闭窗口后清除。
+**六个页面均使用本机数据。** 可以通过端口找到进程、查看详情、定位文件，或在确认后结束单个进程。进程持续占用过高的 CPU 或内存时，RustPulse 会自动提醒。进程退出后，还能查看它的启动时间、退出时间和父进程。采样、设备信息、提醒和追踪记录只保留在本机内存中，关闭窗口后清除。
 
 | 页面 | 快捷键 | 可以尝试的操作 |
 | --- | --- | --- |
@@ -11,6 +11,7 @@ RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysin
 | 系统信息 | `Ctrl+3` | 查看设备型号、硬件配置、Windows 版本、上次启动时间和系统运行时间。点击「刷新配置」重新读取本机信息。 |
 | 网络连接 | `Ctrl+4` | 按 `Ctrl+F` 输入本地端口号查询进程，或按远端端口、PID、进程名、IP 地址筛选 TCP 和 UDP 记录。 |
 | 资源提醒 | `Ctrl+5` | 查看当前单进程最高占用，调整阈值和持续时间，筛选提醒记录，点击「回溯」查看触发时刻的性能曲线与进程排行。 |
+| 进程追踪 | `Ctrl+6` | 按名称或 PID 查找进程及其子进程。点击记录查看启动时间、退出时间、运行时长和父进程，支持回看父进程和复制记录。 |
 
 默认打开进程管理页。点击顶部资源卡片可进入对应的性能图表，返回时保留搜索和排序。点击标题旁的「实时 · 1 秒」可同时暂停进程、性能和网络连接三个页面的刷新，再点「已暂停」就能看到最新数据。暂停期间后台仍在采集，恢复后会补齐最近 10 分钟内的性能记录。进程和网络连接列表只刷新到最新一帧。
 
@@ -94,6 +95,17 @@ RustPulse 启动后会自动检测每个能核实身份且有有效读数的进�
 
 想试用提醒，可以把内存阈值设为略低于当前「内存最高占用」的值，选择「5 秒」和「仅本次应用」，再切到进程页等待。试完后可恢复默认规则或重新启动程序。
 
+## 进程追踪
+
+RustPulse 启动后自动追踪，切到其他页面、暂停性能刷新或最小化窗口时仍会记录。试着打开一个程序再正常关闭，按 `Ctrl+6` 进入「进程追踪」，点「已退出」，用 `Ctrl+F` 搜索程序名。单击记录即可查看完整日期和毫秒时间，按 `Esc` 关闭详情，再按一次清空搜索。
+
+- **筛选记录** 列表按最近的启动或退出时间排列。第一张快照里的进程算作已有进程。「新启动」包含此后发现的所有进程，其中也有已经退出的进程。名称搜索同时匹配进程和父进程，纯数字精确匹配 PID 或父 PID。
+- **定格列表** 向下滚动时自动定格，滚回顶部恢复刷新。也可以点标题旁的「追踪中」手动定格，再点「已定格」回到最新记录。定格时列表、时长和详情都停在同一时刻，后台追踪继续运行。
+- **追溯父进程** 追踪记录按进程实例区分。点「查看父进程」可打开当时的父进程记录，再点「返回子进程」返回。父进程退出后，已核实的名称和 PID 仍会保留。无法确定父进程身份时只显示父 PID，避免误指向后来复用这个编号的程序。
+- **理解时间** 时间按本机时区显示。Windows 通过原进程句柄读取[创建及退出时间](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes)，按需在后台用 [Win32_Process.CreationDate](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-process) 补查创建时间。无法读取时，启动时间显示「未知」，另列「首次发现」。退出时间前的「约」表示首次发现它已经消失的时刻，运行时长也随之标为估算。
+- **采样范围** 独立线程在支持[精简进程表](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation)的 Windows 上约每 15 毫秒核对一次进程序列号。兼容模式约每 150 毫秒读取一次 [Tool Help 快照](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/nf-tlhelp32-createtoolhelp32snapshot)。完全在两个快照之间运行的极短进程可能漏记。采集失败时保留上一份记录，恢复后再核对。
+- **保留范围** 保留本次运行中所有仍在运行的进程和最近 5,000 条退出记录。关闭 RustPulse 后不保留追踪数据，启动前已退出的程序也不会出现在列表中。「复制记录」只复制当前所选进程的详情。
+
 ## 如何理解进程读数
 
 - **CPU** 按整机算力折算。例如，8 个逻辑处理器中占满 1 个的进程约为 12.5%。首次采样或新进程出现时，需要等到下一次采样才能计算 CPU 和 I/O 速率。
@@ -128,7 +140,8 @@ cargo run --locked
 - [src/ui/pages/performance_page/](src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
 - [src/ui/pages/performance_page/review.rs](src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。
 - [src/ui/](src/ui/) 负责侧栏、主题、状态栏及关于弹窗，图标使用 [Phosphor Icons](assets/icons/PHOSPHOR-LICENSE.txt)。
-- [src/ui/pages/](src/ui/pages/) 分别管理五个页面，[src/ui/components/](src/ui/components/) 提供搜索框、资源卡片和图表等共用组件。
+- [src/ui/pages/](src/ui/pages/) 分别管理六个页面，[src/ui/components/](src/ui/components/) 提供搜索框、资源卡片和图表等共用组件。
+- [src/model/lifecycle.rs](src/model/lifecycle.rs) 定义进程实例和时间记录。[src/monitor/lifecycle/](src/monitor/lifecycle/) 负责快照核对、时间补查和父进程匹配。[src/ui/pages/lifecycle_page.rs](src/ui/pages/lifecycle_page.rs) 管理追踪列表、搜索和详情导航。
 - [src/ui/pages/alerts_page.rs](src/ui/pages/alerts_page.rs) 展示最高占用和计时状态，[alerts_page/](src/ui/pages/alerts_page/) 管理提醒记录、应用内提示及设置弹窗。
 - [src/ui/pages/network_page/](src/ui/pages/network_page/) 负责将连接关联到同一轮采样的进程，处理查询、筛选、排序、连接列表与详情面板。
 - [src/ui/pages/system_page.rs](src/ui/pages/system_page.rs) 管理配置刷新、设备摘要和运行时间，[details.rs](src/ui/pages/system_page/details.rs) 绘制硬件和操作系统详情。
@@ -142,7 +155,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Windows 测试会创建专用子进程来验证结束操作，不会结束开发者正在运行的应用。网络测试在本机回环地址上使用系统分配的临时端口，核对 TCP 监听、连接两端和 UDP 绑定的所属进程以及关闭后的变化。
+Windows 测试会创建专用子进程来验证结束操作、启动及退出时间、父 PID 和兼容模式追踪，不会结束开发者正在运行的应用。在可查询本机 WMI 的环境里，可用 `cargo test lifecycle -- --include-ignored` 额外比对 WMI 和进程句柄的创建时间。网络测试在本机回环地址上使用系统分配的临时端口，核对 TCP 监听、连接两端和 UDP 绑定的所属进程以及关闭后的变化。
 
 使用 `cargo build --release --locked` 构建发布版。双击 `target\release\rustpulse.exe` 即可打开窗口，发布版不会额外弹出控制台。
 

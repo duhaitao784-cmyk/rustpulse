@@ -43,10 +43,12 @@ pub fn show(
             }
 
             // 最小窗口下给底部主题切换保留独立点击区域。
-            let (first, gap, height) = if area.height() < 376.0 {
-                (85.0, 37.0, 35.0)
-            } else if area.height() < 426.0 {
-                (100.0, 47.0, 42.0)
+            let (first, gap, height) = if area.height() < 386.0 {
+                let gap = ((area.height() - 162.0) / 5.0).clamp(31.0, 40.0);
+                (79.0, gap, gap - 2.0)
+            } else if area.height() < 476.0 {
+                let gap = ((area.height() - 178.0) / 5.0).min(50.0);
+                (95.0, gap, gap - 4.0)
             } else {
                 (115.0, 54.0, 44.0)
             };
@@ -74,6 +76,7 @@ pub fn show(
                     Page::System => icons::MONITOR,
                     Page::Network => icons::NETWORK,
                     Page::Alerts => icons::BELL,
+                    Page::Lifecycle => icons::GIT_BRANCH,
                 };
                 let at = if compact {
                     center
@@ -124,7 +127,7 @@ pub fn show(
                 response.on_hover_text(format!("{}  Ctrl+{}", item.title(), i + 1));
             }
 
-            if !compact && area.height() > 600.0 {
+            if !compact && area.height() > 660.0 {
                 let wave = Rect::from_min_size(
                     area.left_bottom() - vec2(0.0, 238.0),
                     vec2(area.width() - 1.0, 150.0),

@@ -1,7 +1,9 @@
-use crate::monitor::{Monitor, Reading};
+use crate::monitor::{Monitor, Reading, lifecycle::Lifecycle};
 use crate::ui::{
     self,
-    pages::{AlertsPage, NetworkPage, Page, PerformancePage, ProcessPage, SystemPage},
+    pages::{
+        AlertsPage, LifecyclePage, NetworkPage, Page, PerformancePage, ProcessPage, SystemPage,
+    },
     theme::Theme,
 };
 
@@ -10,6 +12,7 @@ mod tests;
 
 pub struct RustPulse {
     monitor: Option<Monitor>,
+    tracker: Option<Lifecycle>,
     live: ui::LiveView,
     logo: egui::TextureHandle,
     page: Page,
@@ -19,12 +22,17 @@ pub struct RustPulse {
     network: NetworkPage,
     system: SystemPage,
     alerts: AlertsPage,
+    lifecycle: LifecyclePage,
     show_about: bool,
 }
 
 impl RustPulse {
     pub fn new(cc: &eframe::CreationContext<'_>, icon: egui::IconData) -> Self {
         let mut app = Self::init(&cc.egui_ctx, icon);
+        match Lifecycle::start() {
+            Ok(tracker) => app.tracker = Some(tracker),
+            Err(_) => app.lifecycle.report.error = Some("无法启动进程追踪，请重启 RustPulse"),
+        }
         match crate::settings::load() {
             Ok(rules) => app.alerts.report.rules = rules,
             Err(_) => app.alerts.issue = Some("无法读取提醒设置，已使用默认规则"),
@@ -48,6 +56,7 @@ impl RustPulse {
         );
         Self {
             monitor: None,
+            tracker: None,
             live: ui::LiveView::default(),
             logo: ctx.load_texture("rustpulse", image, egui::TextureOptions::LINEAR),
             page: Page::default(),
@@ -57,6 +66,7 @@ impl RustPulse {
             network: NetworkPage::default(),
             system: SystemPage::default(),
             alerts: AlertsPage::default(),
+            lifecycle: LifecyclePage::default(),
             show_about: false,
         }
     }
@@ -107,11 +117,14 @@ impl RustPulse {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
-        for (page, key) in
-            Page::ALL
-                .into_iter()
-                .zip([Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5])
-        {
+        for (page, key) in Page::ALL.into_iter().zip([
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ]) {
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, key)) {
                 self.page = page;
             }
@@ -129,7 +142,11 @@ impl eframe::App for RustPulse {
             }
         }
         let old = (self.page, self.dark);
-        if !self.show_about && !self.processes.blocks_shortcuts() && !self.alerts.editing() {
+        if !self.show_about
+            && !self.processes.blocks_shortcuts()
+            && !self.alerts.editing()
+            && !self.lifecycle.details_open()
+        {
             self.shortcuts(ui.ctx());
         }
         let theme = Theme::new(self.dark);
@@ -144,6 +161,13 @@ impl eframe::App for RustPulse {
         );
         if old.0 != Page::Alerts && self.page == Page::Alerts && self.alerts.unread() > 0 {
             self.alerts.reveal_latest();
+        }
+        if self.page == Page::Lifecycle {
+            if let Some(report) = self.tracker.as_ref().and_then(Lifecycle::poll) {
+                self.lifecycle.update(report);
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
         }
         if self.dark != old.1 {
             ui.ctx().set_theme(if self.dark {
@@ -170,6 +194,7 @@ impl eframe::App for RustPulse {
                 .performance
                 .show(ui, theme, &mut self.live, !self.show_about),
             Page::System => self.system.show(ui, theme),
+            Page::Lifecycle => self.lifecycle.show(ui, theme, !self.show_about),
             Page::Alerts => {
                 if let Some((metric, at)) =
                     self.alerts
@@ -210,6 +235,7 @@ impl eframe::App for RustPulse {
         }
         if !self.show_about
             && !self.alerts.editing()
+            && !self.lifecycle.details_open()
             && !self.processes.blocks_shortcuts()
             && self.alerts.toast(ui.ctx(), theme)
         {

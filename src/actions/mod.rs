@@ -4,6 +4,8 @@ use std::{path::PathBuf, time::SystemTime};
 
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+pub(crate) use win::ProcessClock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {

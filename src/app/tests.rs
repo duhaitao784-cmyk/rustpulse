@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 mod alerts;
 mod history;
+mod lifecycle;
 mod network;
 mod performance;
 #[cfg(windows)]

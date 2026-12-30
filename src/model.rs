@@ -1,5 +1,6 @@
 pub mod alerts;
 pub mod history;
+pub mod lifecycle;
 pub mod network;
 pub mod system;
 
