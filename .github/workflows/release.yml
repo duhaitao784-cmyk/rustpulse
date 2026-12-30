@@ -1,28 +1,51 @@
 name: 发布 Windows 绿色便携版
-run-name: 发布 RustPulse ${{ github.ref_name }}
+run-name: 发布 RustPulse ${{ inputs.tag || github.ref_name }}
 
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已推送的版本标签（如 v0.16.0）
+        required: true
+        type: string
 
 permissions: {}
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build:
-    if: github.event.created && !github.event.deleted
+    if: >-
+      (github.event_name == 'push' && github.event.created && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 检查版本标签格式
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') {
+            throw '请指定 vX.Y.Z 格式的版本标签'
+          }
+
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # 自动发布使用触发时的提交，手动补发只允许检出指定标签。
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
 
       - name: 构建并检查 Windows x64 便携版
         shell: pwsh
-        run: ./tools/build-portable.ps1 -Tag $env:GITHUB_REF_NAME
+        run: ./tools/build-portable.ps1 -Tag $env:RELEASE_TAG
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -54,11 +77,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
+          tag="$RELEASE_TAG"
           repo="repos/$GH_REPO"
-          if [[ "$(gh api "$repo/commits/refs/tags/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
+          if [[ -z "$BUILT_COMMIT" || "$(gh api "$repo/commits/refs/tags/$tag" --jq .sha)" != "$BUILT_COMMIT" ]]; then
             echo "::error::远端标签已变更，停止发布"
             exit 1
           fi

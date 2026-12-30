@@ -50,7 +50,9 @@ git config --local push.followTags true
 
 **本地验证** 在仓库根目录用 PowerShell 7.3 或更高版本运行 `./tools/build-portable.ps1 -Tag v0.16.0`，将示例标签换成当前版本。输出位于 `target\x86_64-pc-windows-msvc\release`，仅在本地构建和检查。
 
-**失败重试** 在 Actions 中打开对应记录，选择「Re-run all jobs」。已发布且附件齐全的版本会跳过，补跑旧版本不会替换最新版。若有同名草稿、预发布版或缺少附件的 Release，请先检查该记录。需要修改代码时按正常流程提交新版本，保留原标签。
+**失败重试** 在 Actions 中打开对应记录，选择「Re-run all jobs」。如果没有运行记录，打开[发布工作流](https://github.com/duhaitao784-cmyk/rustpulse/actions/workflows/release.yml)，选择「Run workflow」，保留 `main` 分支并填写已推送的标签（从 `v0.16.0` 起）。构建使用该标签对应的代码和更新日志。
+
+已发布且附件齐全的版本会跳过，补跑旧版本不会替换最新版。若有同名草稿、预发布版或缺少附件的 Release，请先检查该记录。需要修改代码时按正常流程提交新版本，保留原标签。
 
 ## 代码入口
 
