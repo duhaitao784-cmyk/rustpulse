@@ -1,6 +1,6 @@
 [package]
 name = "rustpulse"
-version = "0.15.0"
+version = "0.15.1"
 edition = "2024"
 description = "A lightweight Windows task manager and system monitor built with Rust."
 

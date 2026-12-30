@@ -1,0 +1,78 @@
+# RustPulse 开发指南
+
+[返回首页](../README.md) · [开发检查](#开发检查) · [提交与版本](#提交与版本) · [代码入口](#代码入口) · [标志与图标](#标志与图标)
+
+RustPulse 使用 `sysinfo` 和 Windows API 每秒采集一次本机进程、资源和网络连接数据，用 `egui` 和 `eframe` 显示桌面窗口。
+
+## 本地运行
+
+在 Windows 上安装 Rust 稳定版（本地验证使用 Rust 1.100.1）、MSVC C++ 构建工具和 Windows SDK。首次构建需要下载依赖。在项目根目录运行以下命令。
+
+```powershell
+cargo run --locked
+```
+
+窗口默认居中打开，初始大小为 1200 × 800 逻辑像素，最小为 520 × 360。中文显示依赖系统中可用的中文字体。关闭窗口即可退出程序。
+
+## 开发检查
+
+```powershell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Windows 测试会创建专用子进程来验证结束操作、启动及退出时间、父 PID 和兼容模式追踪，不会结束开发者正在运行的应用。在可查询本机 WMI 的环境里，可用 `cargo test lifecycle -- --include-ignored` 额外比对 WMI 和进程句柄的创建时间。网络测试在本机回环地址上使用系统分配的临时端口，核对 TCP 监听、连接两端和 UDP 绑定的所属进程以及关闭后的变化。
+
+在仓库根目录运行 `cargo build --release --locked` 构建发布版。Windows MSVC 目标通过 [Cargo 配置](../.cargo/config.toml) 启用 `+crt-static`。只需分发 `target\release\rustpulse.exe`，双击即可打开窗口，发布版不会额外弹出控制台。
+
+## 提交与版本
+
+每次提交都使用一个新版本，并在[更新日志](../CHANGELOG.md)中写明改动。新克隆的仓库需要先查看 [Git 钩子](../.githooks)，再在仓库根目录执行一次以下命令。
+
+```powershell
+git config --local core.hooksPath .githooks
+git config --local push.followTags true
+```
+
+1. 递增 `Cargo.toml` 中的版本号。修复、文档或小改动递增补丁号，新增功能递增次版本号，不兼容的改动递增主版本号。
+2. 运行 `cargo check` 同步 `Cargo.lock`。在 `CHANGELOG.md` 顶部添加 `## vX.Y.Z - YYYY-MM-DD` 和至少一条以 `- ` 开头的中文说明。
+3. 将改动和上述三个文件一起暂存。提交标题使用 `vX.Y.Z 简短说明`，例如 `v0.1.1 补充 Windows 构建说明`。
+4. 钩子会检查暂存内容，提交成功后创建同名附注标签。用 `git tag --points-at HEAD` 核对标签。
+5. 每次提交后用 `git push --atomic --follow-tags origin HEAD` 一并推送当前分支和附注标签，随后核对远端提交。钩子只负责本地校验和打标签。
+
+## 代码入口
+
+- [src/main.rs](../src/main.rs) 负责加载内嵌图标、配置原生窗口并启动 `eframe`。
+- [src/app.rs](../src/app.rs) 实现 `eframe::App`，协调页面状态、导航和快捷键。
+- [src/model.rs](../src/model.rs) 定义进程标识、资源指标和采样快照。
+- [src/model/history.rs](../src/model/history.rs) 分别选出 CPU 和内存占用前 5 名，并按单调时钟淘汰过期记录。
+- [src/model/alerts.rs](../src/model/alerts.rs) 定义规则和记录。[src/monitor/alerts.rs](../src/monitor/alerts.rs) 在合并采样之前，按进程实例和资源检测连续超标、恢复和退出。
+- [src/desktop/win.rs](../src/desktop/win.rs) 在独立线程发送 Windows 后台提醒。[src/settings.rs](../src/settings.rs) 读取、校验和保存提醒规则。
+- [src/monitor/](../src/monitor/) 负责后台线程、进程枚举、速率计算和采样交付。窗口来不及刷新时，后台仅保留一份完整快照和最近 10 分钟的性能记录。
+- [src/model/network.rs](../src/model/network.rs) 定义网络连接和状态。[src/monitor/network/win.rs](../src/monitor/network/win.rs) 读取 Windows 的 IPv4、IPv6 连接表和所属 PID。
+- [src/model/system.rs](../src/model/system.rs) 定义设备配置。[src/monitor/system.rs](../src/monitor/system.rs) 按需采集系统信息，[Windows 实现](../src/monitor/system/win.rs) 补充系统版本、内存、DXGI 显卡和系统盘信息。
+- [src/actions/](../src/actions/) 通过 Windows API 核对进程身份、查询可执行文件路径、定位文件和结束进程。
+- [src/ui/pages/process_page/list.rs](../src/ui/pages/process_page/list.rs) 管理视图、排序和筛选。[tree.rs](../src/ui/pages/process_page/tree.rs) 处理父子关系和折叠状态，[name.rs](../src/ui/pages/process_page/name.rs) 绘制分支连线、箭头和进程名称。
+- [src/ui/pages/process_page/controls.rs](../src/ui/pages/process_page/controls.rs) 管理进程菜单、详情、结束确认和操作结果提示。
+- [src/ui/pages/performance_page/](../src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
+- [src/ui/pages/performance_page/review.rs](../src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](../src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](../src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。
+- [src/ui/](../src/ui/) 负责侧栏、主题、状态栏及关于弹窗。
+- [src/ui/pages/](../src/ui/pages/) 分别管理七个页面，[src/ui/components/](../src/ui/components/) 提供搜索框、概览、图表和弹窗等共用组件。
+- [src/model/daily.rs](../src/model/daily.rs) 定义每日汇总和排序规则。[src/monitor/daily.rs](../src/monitor/daily.rs) 负责采样间隔和切日，[bucket.rs](../src/monitor/daily/bucket.rs) 累计进程与同名程序的消耗，[store.rs](../src/monitor/daily/store.rs) 管理可选的本机日报。[src/ui/pages/daily_page.rs](../src/ui/pages/daily_page.rs) 管理双榜、搜索与详情。
+- [src/model/lifecycle.rs](../src/model/lifecycle.rs) 定义进程实例和时间记录。[src/monitor/lifecycle/](../src/monitor/lifecycle/) 负责快照核对、时间补查和父进程匹配。[src/ui/pages/lifecycle_page.rs](../src/ui/pages/lifecycle_page.rs) 管理追踪列表、搜索和详情导航。
+- [src/ui/pages/alerts_page.rs](../src/ui/pages/alerts_page.rs) 展示最高占用和计时状态，[alerts_page/](../src/ui/pages/alerts_page/) 管理提醒记录、应用内提示及设置弹窗。
+- [src/ui/pages/network_page/](../src/ui/pages/network_page/) 负责将连接关联到同一轮采样的进程，处理查询、筛选、排序、连接列表与详情面板。
+- [src/ui/pages/system_page.rs](../src/ui/pages/system_page.rs) 管理配置刷新、设备摘要和运行时间，[details.rs](../src/ui/pages/system_page/details.rs) 绘制硬件和操作系统详情。
+- [src/ui/live.rs](../src/ui/live.rs) 管理刷新状态、最近 10 分钟的资源采样和按时间查找采样点。
+
+## 标志与图标
+
+[RustPulse 标志](../assets/icons/rustpulse.svg)把负载曲线嵌入首字母「R」，橙色方点表示最新一次采样。[七个页面、性能回溯和设备信息的图标](../assets/icons/pages/)也用方点标出关键位置。[src/ui/brand.rs](../src/ui/brand.rs) 分别为图形和采样点着色，以适应浅色和深色背景。搜索、暂停等通用操作使用 [Phosphor Icons](../assets/icons/PHOSPHOR-LICENSE.txt)。
+
+仓库已包含导出的 PNG 和 ICO。Windows 构建时，[build.rs](../build.rs) 调用资源编译器将 16 至 256 像素的 11 种图标嵌入可执行文件。仅在修改 SVG 后需要安装 Node.js 并运行以下命令重新导出。
+
+```powershell
+npm install --prefix target/brand-studio --ignore-scripts --no-fund --no-audit @resvg/resvg-js@2.6.2
+node tools/render-icons.cjs
+```
