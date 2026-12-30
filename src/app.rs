@@ -83,7 +83,7 @@ impl eframe::App for RustPulse {
                 self.update_data(reading);
             }
         }
-        if !self.show_about {
+        if !self.show_about && !self.processes.blocks_shortcuts() {
             self.shortcuts(ui.ctx());
         }
         let theme = Theme::new(self.dark);
@@ -113,6 +113,12 @@ impl eframe::App for RustPulse {
         if old != (self.page, self.dark) {
             ui.ctx().request_repaint();
         }
+        self.processes.overlays(
+            ui,
+            theme,
+            &self.live,
+            self.page == Page::Processes && !self.show_about,
+        );
         if self.show_about && ui::about(ui.ctx(), theme) {
             self.show_about = false;
         }

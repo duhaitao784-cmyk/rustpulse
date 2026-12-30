@@ -1,10 +1,10 @@
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 /// PID 可能被系统重新分配。选中行与采样基线都要绑定到同一次启动。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProcessKey {
     pub pid: u32,
-    pub started: u64,
+    pub started: Option<SystemTime>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -16,10 +16,13 @@ pub enum ProcessState {
     Unknown,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Process {
     pub key: ProcessKey,
     pub name: String,
+    pub parent_pid: Option<u32>,
+    pub run_seconds: u64,
+    pub cpu_ms: u64,
     pub state: ProcessState,
     pub cpu_percent: Option<f32>,
     pub memory_bytes: Option<u64>,

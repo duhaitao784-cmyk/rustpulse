@@ -16,6 +16,7 @@ pub struct Theme {
     pub purple: Color32,
     pub green: Color32,
     pub amber: Color32,
+    pub danger: Color32,
 }
 
 impl Theme {
@@ -38,6 +39,7 @@ impl Theme {
             purple: color(0x8651d6, 0xb699ff),
             green: color(0x008667, 0x52d6ac),
             amber: color(0xc17008, 0xffb65c),
+            danger: color(0xbe303b, 0xff8185),
         }
     }
 

@@ -1,3 +1,4 @@
+mod controls;
 mod list;
 
 use super::Page;
@@ -7,6 +8,7 @@ use crate::ui::{
     components::{Resource, action, icon, metric_cards, panel, row},
     theme::{Theme, strong},
 };
+use controls::ProcessControls;
 use egui::{Align2, FontId, Frame, Key, Rect, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 use list::{Column, ProcessList};
@@ -14,12 +16,28 @@ use list::{Column, ProcessList};
 #[derive(Default)]
 pub struct ProcessPage {
     list: ProcessList,
+    controls: ProcessControls,
     reset_scroll: bool,
 }
 
 impl ProcessPage {
     pub fn update(&mut self, data: Vec<Process>) {
+        self.controls.update(&data);
         self.list.update(data);
+    }
+
+    pub fn blocks_shortcuts(&self) -> bool {
+        self.controls.is_open()
+    }
+
+    pub fn overlays(&mut self, ui: &Ui, t: Theme, live: &LiveView, visible: bool) {
+        if let Some(ended) = self.controls.show(ui, t, live, visible) {
+            self.list.data.retain(|p| p.key != ended);
+            if self.list.selected == Some(ended) {
+                self.list.selected = None;
+            }
+            self.list.rebuild();
+        }
     }
 
     pub fn show(
@@ -41,7 +59,7 @@ impl ProcessPage {
             row(ui, 36.0)
         };
         let previous_query = self.list.query.clone();
-        self.search(ui, field, t, shortcuts);
+        self.search(ui, field, t, shortcuts && !self.controls.is_open());
         if self.list.query != previous_query {
             self.list.rebuild();
             self.reset_scroll = true;
@@ -190,6 +208,21 @@ impl ProcessPage {
                 FontId::proportional(13.0),
                 t.secondary,
             );
+        } else if table.width() >= 620.0 {
+            let hint = p.text(
+                pos2(right, top - 22.0),
+                Align2::RIGHT_CENTER,
+                "右键操作  ·  双击查看详情",
+                FontId::proportional(12.0),
+                t.muted,
+            );
+            icon(
+                p,
+                hint.left_center() - vec2(12.0, 0.0),
+                icons::MOUSE_RIGHT_CLICK,
+                15.0,
+                t.muted,
+            );
         }
         let head = Rect::from_min_size(
             pos2(table.left() + 1.0, top),
@@ -273,7 +306,15 @@ impl ProcessPage {
                 let process = &self.list.data[self.list.visible[i]];
                 let rect = row(ui, 46.0);
                 let click = action(ui, rect, ("process", process.key));
-                if click.clicked() {
+                if click.secondary_clicked() || click.double_clicked() {
+                    self.list.selected = Some(process.key);
+                    self.controls.open(
+                        process,
+                        click.interact_pointer_pos().unwrap_or(rect.center()),
+                        click.double_clicked(),
+                    );
+                    ui.ctx().request_repaint();
+                } else if click.clicked() {
                     self.list.selected = if self.list.selected == Some(process.key) {
                         None
                     } else {
@@ -291,7 +332,7 @@ impl ProcessPage {
                     p.hline(rect.x_range(), rect.top(), t.border());
                 }
                 draw_row(p, rect, process, &columns, t);
-                if click.hovered() {
+                if click.hovered() && !self.controls.is_open() {
                     let mut tip = format!("{}  ·  PID {}", process.name, process.key.pid);
                     if process.cpu_percent.is_none() || process.memory_bytes.is_none() {
                         tip.push_str("\n刚启动或权限受限时，暂不可用的指标显示为 —");
@@ -355,13 +396,7 @@ fn draw_row(
                 continue;
             }
             Column::State => {
-                let (label, color) = match proc.state {
-                    ProcessState::Running => ("运行中", t.green),
-                    ProcessState::Sleeping => ("休眠中", t.blue),
-                    ProcessState::Suspended => ("已挂起", t.amber),
-                    ProcessState::Stopped => ("已停止", t.muted),
-                    ProcessState::Unknown => ("未知", t.muted),
-                };
+                let (label, color) = state_label(proc.state, t);
                 p.circle_filled(center - vec2(24.0, 0.0), 3.0, color);
                 p.text(
                     center + vec2(6.0, 0.0),
@@ -373,27 +408,8 @@ fn draw_row(
                 continue;
             }
             Column::Pid => proc.key.pid.to_string(),
-            Column::Cpu => proc.cpu_percent.map_or_else(
-                || "—".into(),
-                |v| {
-                    if v > 0.0 && v < 0.1 {
-                        "<0.1%".into()
-                    } else {
-                        format!("{v:.1}%")
-                    }
-                },
-            ),
-            Column::Memory => proc.memory_bytes.map_or_else(
-                || "—".into(),
-                |bytes| {
-                    let mib = bytes as f64 / 1_048_576.0;
-                    if mib >= 1024.0 {
-                        format!("{:.2} GiB", mib / 1024.0)
-                    } else {
-                        format!("{mib:.1} MiB")
-                    }
-                },
-            ),
+            Column::Cpu => format_cpu(proc.cpu_percent),
+            Column::Memory => format_memory(proc.memory_bytes),
             Column::Read => format_rate(proc.read_bytes_sec),
             Column::Write => format_rate(proc.write_bytes_sec),
         };
@@ -409,6 +425,36 @@ fn draw_row(
             FontId::proportional(14.0),
             foreground,
         );
+    }
+}
+
+fn state_label(state: ProcessState, t: Theme) -> (&'static str, egui::Color32) {
+    match state {
+        ProcessState::Running => ("运行中", t.green),
+        ProcessState::Sleeping => ("休眠中", t.blue),
+        ProcessState::Suspended => ("已挂起", t.amber),
+        ProcessState::Stopped => ("已停止", t.muted),
+        ProcessState::Unknown => ("未知", t.muted),
+    }
+}
+
+fn format_cpu(cpu: Option<f32>) -> String {
+    match cpu {
+        Some(v) if v > 0.0 && v < 0.1 => "<0.1%".into(),
+        Some(v) => format!("{v:.1}%"),
+        None => "—".into(),
+    }
+}
+
+fn format_memory(memory: Option<u64>) -> String {
+    let Some(bytes) = memory else {
+        return "—".into();
+    };
+    let mib = bytes as f64 / 1_048_576.0;
+    if mib >= 1024.0 {
+        format!("{:.2} GiB", mib / 1024.0)
+    } else {
+        format!("{mib:.1} MiB")
     }
 }
 

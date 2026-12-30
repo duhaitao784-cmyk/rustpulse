@@ -65,14 +65,12 @@ impl Collector {
         let mut next = HashMap::with_capacity(count);
         let mut processes = Vec::with_capacity(count);
         for p in self.system.processes().values() {
-            let key = ProcessKey {
-                pid: p.pid().as_u32(),
-                started: p.start_time(),
-            };
-            if key.pid == 0 {
+            let pid = p.pid().as_u32();
+            if pid == 0 {
                 // Windows 的空闲时间占位项不是用户进程。
                 continue;
             }
+            let key = crate::actions::process_key(pid, p.start_time());
             let io = p.disk_usage();
             let current = Counters {
                 cpu_ms: p.accumulated_cpu_time(),
@@ -85,6 +83,9 @@ impl Collector {
             processes.push(Process {
                 key,
                 name: p.name().to_string_lossy().into_owned(),
+                parent_pid: p.parent().map(|pid| pid.as_u32()),
+                run_seconds: p.run_time(),
+                cpu_ms: current.cpu_ms,
                 state: match p.status() {
                     ProcessStatus::Run => ProcessState::Running,
                     ProcessStatus::Sleep | ProcessStatus::Idle => ProcessState::Sleeping,
@@ -101,7 +102,7 @@ impl Collector {
                 write_bytes_sec: previous.and_then(|old| rate(current.written, old.written)),
             });
             // 无权限读取启动时间的进程不参与差分，避免把缺失值解释成零。
-            if key.started != 0 {
+            if key.started.is_some() {
                 next.insert(key, current);
             }
         }

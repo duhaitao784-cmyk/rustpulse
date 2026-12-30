@@ -3,13 +3,22 @@ use crate::model::{Metrics, Process, ProcessKey, ProcessState, Sample, Snapshot}
 use eframe::App;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
 use egui_phosphor::regular as icons;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
+
+#[cfg(windows)]
+mod process_menu;
 
 // 固定的交互测试数据只在测试编译时使用，不启动后台线程。
 fn sample() -> Snapshot {
     let process = |name: &str, pid, cpu| Process {
-        key: ProcessKey { pid, started: 50 },
+        key: ProcessKey {
+            pid,
+            started: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(50)),
+        },
         name: name.into(),
+        parent_pid: Some(1111),
+        run_seconds: 3661,
+        cpu_ms: 1250,
         state: ProcessState::Running,
         cpu_percent: Some(cpu),
         memory_bytes: Some(10_485_760),
@@ -42,6 +51,7 @@ struct Window {
     app: RustPulse,
     screen: Rect,
     labels: Vec<(String, Rect)>,
+    copied: Option<String>,
 }
 
 impl Window {
@@ -56,6 +66,7 @@ impl Window {
             frame: eframe::Frame::_new_kittest(),
             screen: Rect::from_min_size(Pos2::ZERO, size),
             labels: Vec::new(),
+            copied: None,
         };
         window.draw(vec![]);
         window
@@ -72,6 +83,11 @@ impl Window {
             .run_ui(input, |ui| self.app.ui(ui, &mut self.frame));
         // 无窗口测试不连接 GPU，显式丢弃本帧待上传的纹理。
         output.textures_delta.clear();
+        for cmd in output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = cmd {
+                self.copied = Some(text);
+            }
+        }
         self.labels.clear();
         for item in output.shapes {
             if let Shape::Text(text) = item.shape {
@@ -90,13 +106,17 @@ impl Window {
     }
 
     fn click(&mut self, label: &str) {
+        self.click_with(label, PointerButton::Primary);
+    }
+
+    fn click_with(&mut self, label: &str, button: PointerButton) {
         let pos = self
             .visible(label)
             .unwrap_or_else(|| panic!("找不到 {label}"))
             .center();
         let press = |pressed| Event::PointerButton {
             pos,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers: Modifiers::NONE,
         };
@@ -212,7 +232,7 @@ fn refresh_preserves_search_and_selection_until_process_exits_or_pid_is_reused()
     assert!(window.visible("25.0%").is_some());
 
     let mut reused = sample();
-    reused.processes[1].key.started += 1;
+    reused.processes[1].key.started = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(51));
     reused.processes[1].name = "新进程.exe".into();
     window.app.update_data(Ok(reused));
     window.draw(vec![]);
