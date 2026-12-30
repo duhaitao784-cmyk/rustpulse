@@ -3,6 +3,7 @@ pub mod daily;
 pub mod history;
 pub mod lifecycle;
 pub mod network;
+pub mod process_history;
 pub mod system;
 
 use std::time::{Duration, Instant, SystemTime};
@@ -87,6 +88,7 @@ pub struct Sample {
     pub local_time: String,
     pub metrics: Metrics,
     pub rankings: history::Rankings,
+    pub process_history: process_history::Frame,
 }
 
 #[derive(Debug)]

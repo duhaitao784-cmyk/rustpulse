@@ -1,4 +1,5 @@
 mod dialogs;
+mod history;
 mod menu;
 
 use crate::{
@@ -22,9 +23,10 @@ pub(super) struct ProcessControls {
 
 struct Panel {
     process: Process,
+    history: history::History,
     access: Access,
     view: View,
-    gone: bool,
+    unavailable: Option<ActionError>,
     copied_until: Option<Instant>,
 }
 
@@ -32,11 +34,13 @@ struct Panel {
 enum View {
     Menu(Pos2),
     Details,
+    History,
     Confirm,
 }
 
 enum Intent {
     Details,
+    History,
     Confirm,
     Run(Action),
     Close,
@@ -67,7 +71,9 @@ impl ProcessControls {
         let access = actions::inspect(process.key);
         self.panel = Some(Panel {
             process: process.clone(),
-            gone: matches!(access.path, Err(ActionError::Gone | ActionError::Changed)),
+            history: history::History::default(),
+            unavailable: matches!(access.path, Err(ActionError::Gone | ActionError::Changed))
+                .then_some(ActionError::Gone),
             copied_until: None,
             access,
             view: if details {
@@ -80,13 +86,22 @@ impl ProcessControls {
 
     // 快照继续更新，菜单和弹窗始终跟随原来的进程实例，与列表行号无关。
     pub fn update(&mut self, data: &[Process]) {
-        if let Some(panel) = &mut self.panel {
-            if let Some(process) = data.iter().find(|p| p.key == panel.process.key) {
-                panel.process.clone_from(process);
-            } else {
-                panel.gone = true;
-            }
+        let Some(panel) = &mut self.panel else { return };
+        let key = panel.process.key;
+        // 整轮失败时显示采集中断。单个进程的启动时间短暂不可读时保留最后的可信读数。
+        if data.is_empty() {
+            return;
         }
+        panel.unavailable = match data.iter().find(|p| p.key.pid == key.pid) {
+            Some(process)
+                if process.key == key && (key.started.is_some() || panel.unavailable.is_none()) =>
+            {
+                panel.process.clone_from(process);
+                None
+            }
+            Some(process) if process.key.started.is_none() => Some(ActionError::Unverified),
+            _ => Some(ActionError::Gone),
+        };
     }
 
     pub fn show(
@@ -97,18 +112,25 @@ impl ProcessControls {
         visible: bool,
     ) -> Option<ProcessKey> {
         // 采集失败时撤下菜单和确认框，不能把暂时缺失的快照解释成进程已退出。
-        if !visible || live.error.is_some() {
+        let reviewing = self
+            .panel
+            .as_ref()
+            .is_some_and(|p| matches!(p.view, View::History));
+        if !visible || (live.error.is_some() && !reviewing) {
             self.panel = None;
         }
         if let Some(panel) = &mut self.panel {
+            panel.history.sync(live, panel.process.key);
             let next = match panel.view {
                 View::Menu(at) => menu::show(ui, t, panel, at),
                 View::Details => dialogs::details(ui.ctx(), t, panel, live),
+                View::History => history::show(ui.ctx(), t, panel, live),
                 View::Confirm => dialogs::confirm(ui.ctx(), t, panel),
             };
             if let Some(intent) = next {
                 match intent {
                     Intent::Details => panel.view = View::Details,
+                    Intent::History => panel.view = View::History,
                     Intent::Confirm => panel.view = View::Confirm,
                     Intent::Close => self.panel = None,
                     Intent::Run(action) => {
@@ -219,8 +241,8 @@ impl ProcessControls {
 
 impl Panel {
     fn allowed(&self, action: Action) -> Result<(), ActionError> {
-        if self.gone {
-            return Err(ActionError::Gone);
+        if let Some(reason) = self.unavailable {
+            return Err(reason);
         }
         match action {
             Action::Reveal => self.access.path.as_ref().map(|_| ()).map_err(|e| *e),
@@ -266,10 +288,10 @@ fn identity(ui: &mut Ui, t: Theme, target: &Panel, compact: bool) {
         FontId::monospace(12.0),
         t.muted,
     );
-    let (status, color) = if target.gone {
-        ("已退出", t.muted)
-    } else {
-        super::state_label(process.state, t)
+    let (status, color) = match target.unavailable {
+        Some(ActionError::Gone) => ("已退出", t.muted),
+        Some(_) => ("身份待核实", t.amber),
+        None => super::state_label(process.state, t),
     };
     p.circle_filled(id.right_center() + vec2(14.0, 0.0), 3.0, color);
     p.text(

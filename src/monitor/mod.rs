@@ -176,6 +176,7 @@ mod tests {
                     local_time: seconds.to_string(),
                     metrics: Metrics::default(),
                     rankings: Default::default(),
+                    process_history: Default::default(),
                 },
                 processes: Vec::new(),
                 network: NetworkSnapshot::empty(),
@@ -230,6 +231,20 @@ mod tests {
         );
         assert!(!delivery.earlier.is_empty());
         assert!(delivery.earlier.back().unwrap().at < snapshot.sample.at);
+        let first = delivery
+            .earlier
+            .front()
+            .unwrap()
+            .process_history
+            .get(mine.key)
+            .unwrap();
+        assert_eq!(first.cpu_percent, None);
+        assert!(first.memory_bytes.is_some());
+        let current = snapshot.sample.process_history.get(mine.key).unwrap();
+        assert_eq!(current.cpu_percent, mine.cpu_percent);
+        assert_eq!(current.memory_bytes, mine.memory_bytes);
+        assert_eq!(current.read_bytes_sec, mine.read_bytes_sec);
+        assert_eq!(current.write_bytes_sec, mine.write_bytes_sec);
         let available = snapshot
             .processes
             .iter()

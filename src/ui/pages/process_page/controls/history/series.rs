@@ -1,0 +1,252 @@
+use super::Point;
+use crate::{
+    model::process_history::Readings,
+    ui::{
+        components::{Resource, chart, format_memory},
+        pages::process_page::{format_cpu, format_rate},
+        theme::{Theme, strong},
+    },
+};
+use egui::{Align2, Color32, Painter, Rect, vec2};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Metric {
+    Cpu,
+    Memory,
+    Read,
+    Write,
+}
+
+impl Metric {
+    pub const ALL: [Self; 4] = [Self::Cpu, Self::Memory, Self::Read, Self::Write];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU",
+            Self::Memory => "内存",
+            Self::Read => "读取 I/O",
+            Self::Write => "写入 I/O",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU 使用率",
+            Self::Memory => "内存工作集",
+            Self::Read => "读取速率",
+            Self::Write => "写入速率",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Cpu => "该进程占整机 CPU 的比例",
+            Self::Memory => "该进程的物理内存工作集，纵轴随所选时段内的读数调整",
+            Self::Read => "每秒读取的字节数，包括文件、网络和设备 I/O",
+            Self::Write => "每秒写入的字节数，包括文件、网络和设备 I/O",
+        }
+    }
+
+    pub fn color(self, t: Theme) -> Color32 {
+        match self {
+            Self::Cpu => t.accent,
+            Self::Memory => t.purple,
+            Self::Read => t.green,
+            Self::Write => t.amber,
+        }
+    }
+
+    pub fn value(self, r: Readings) -> Option<f64> {
+        match self {
+            Self::Cpu => r.cpu_percent.map(f64::from),
+            Self::Memory => r.memory_bytes.map(|b| b as f64),
+            Self::Read => r.read_bytes_sec.map(f64::from),
+            Self::Write => r.write_bytes_sec.map(f64::from),
+        }
+    }
+
+    pub fn format(self, value: Option<f64>) -> String {
+        match self {
+            Self::Cpu => format_cpu(value.map(|v| v as f32)),
+            Self::Memory => format_memory(value.map(|v| v.round() as u64)),
+            Self::Read | Self::Write => format_rate(value.map(|v| v as f32)),
+        }
+    }
+
+    fn bounds(self, min: f64, peak: f64) -> (f64, f64) {
+        match self {
+            Self::Cpu => (
+                0.0,
+                [1., 2., 5., 10., 20., 40., 60., 80., 100.]
+                    .into_iter()
+                    .find(|&n| n >= peak)
+                    .unwrap_or(100.0),
+            ),
+            Self::Memory => {
+                // 工作集可能只增长了几 MiB，缩小纵轴范围并明确标出起点。
+                let margin = ((peak - min) * 0.1).max(1_048_576.0);
+                ((min - margin).max(0.0), peak + margin)
+            }
+            Self::Read | Self::Write => {
+                (0.0, f64::from(Resource::Disk.ceiling(peak as f32)).max(4.0))
+            }
+        }
+    }
+}
+
+pub(super) struct Series<'a> {
+    pub metric: Metric,
+    pub samples: &'a [Point],
+    pub low: f64,
+    pub high: f64,
+    pub peak: Option<f64>,
+    average: Option<f64>,
+    change: Option<f64>,
+    count: usize,
+}
+
+impl<'a> Series<'a> {
+    pub fn new(metric: Metric, samples: &'a [Point]) -> Self {
+        let mut count = 0;
+        let mut sum = 0.0;
+        let mut first = None;
+        let mut last = 0.0;
+        let mut min = f64::MAX;
+        let mut max: f64 = 0.0;
+        for value in samples.iter().filter_map(|s| metric.value(s.readings)) {
+            first.get_or_insert(value);
+            last = value;
+            count += 1;
+            sum += value;
+            min = min.min(value);
+            max = max.max(value);
+        }
+        let (low, high) = metric.bounds(min.min(max), max);
+        Self {
+            metric,
+            samples,
+            low,
+            high,
+            count,
+            average: (count > 0).then(|| sum / count as f64),
+            peak: (count > 0).then_some(max),
+            change: first.filter(|_| count >= 2).map(|v| last - v),
+        }
+    }
+
+    pub fn age(&self, point: &Point) -> f32 {
+        self.samples
+            .last()
+            .unwrap()
+            .at
+            .duration_since(point.at)
+            .as_secs_f32()
+    }
+
+    pub fn fraction(&self, value: f64) -> f32 {
+        ((value - self.low) / (self.high - self.low)) as f32
+    }
+
+    pub fn draw(&self, p: &Painter, area: Rect, seconds: u64, color: Color32) {
+        let mut points = Vec::with_capacity(self.count);
+        let draw = |points: &[(f32, f32)]| chart(p, area, points, seconds as f32, 0.0..=1.0, color);
+        // 显式缺失与时间间隔过长都断开。渐变、单独的点和线条沿用整机图表的绘制规则。
+        for sample in self.samples {
+            if let Some(value) = self.metric.value(sample.readings) {
+                points.push((self.age(sample), self.fraction(value)));
+            } else if !points.is_empty() {
+                draw(&points);
+                points.clear();
+            }
+        }
+        if !points.is_empty() {
+            draw(&points);
+        }
+    }
+
+    pub fn summary(&self, p: &Painter, area: Rect, t: Theme) {
+        let note = if self.metric == Metric::Memory {
+            let change = self.change.map_or_else(
+                || "—".to_owned(),
+                |v| {
+                    let sign = if v > 0.0 {
+                        "+"
+                    } else if v < 0.0 {
+                        "−"
+                    } else {
+                        ""
+                    };
+                    let bytes = v.abs();
+                    let amount = if bytes > 0.0 && bytes < 1024.0 {
+                        format!("{bytes:.0} B")
+                    } else if bytes > 0.0 && bytes < 1_048_576.0 {
+                        format!("{:.1} KiB", bytes / 1024.0)
+                    } else {
+                        self.metric.format(Some(bytes))
+                    };
+                    format!("{sign}{amount}")
+                },
+            );
+            format!("变化  {change}")
+        } else {
+            format!("有效采样  {} 次", self.count)
+        };
+        for (at, align, text) in [
+            (
+                area.left_center(),
+                Align2::LEFT_CENTER,
+                format!("平均  {}", self.metric.format(self.average)),
+            ),
+            (
+                area.center(),
+                Align2::CENTER_CENTER,
+                format!("峰值  {}", self.metric.format(self.peak)),
+            ),
+            (area.right_center(), Align2::RIGHT_CENTER, note),
+        ] {
+            p.text(at - vec2(0.0, 1.0), align, text, strong(13.0), t.secondary);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn memory_change_uses_valid_endpoints_and_does_not_lose_small_increases() {
+        let start = Instant::now();
+        let mut points = Vec::new();
+        let base = 8_u64 << 30;
+        for (i, value) in [
+            None,
+            Some(base),
+            Some(base + 8192),
+            None,
+            Some(base + 4096),
+            None,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            points.push(Point {
+                at: start + Duration::from_secs(i as u64),
+                time: String::new(),
+                readings: Readings {
+                    memory_bytes: value,
+                    ..Default::default()
+                },
+            });
+        }
+        let data = Series::new(Metric::Memory, &points);
+        assert_eq!(data.count, 3);
+        assert_eq!(data.change, Some(4096.0));
+        assert_eq!(data.average, Some((base + 4096) as f64));
+        assert_eq!(data.peak, Some((base + 8192) as f64));
+        assert!(data.low < base as f64 && data.high > data.peak.unwrap());
+        assert_eq!(Series::new(Metric::Memory, &points[..2]).change, None);
+        let empty = Series::new(Metric::Cpu, &points);
+        assert_eq!((empty.average, empty.peak), (None, None));
+    }
+}

@@ -339,6 +339,7 @@ mod tests {
         ] {
             live.push(Sample {
                 rankings: Default::default(),
+                process_history: Default::default(),
                 at: start + Duration::from_secs(seconds),
                 local_time: String::new(),
                 metrics: Metrics {

@@ -33,6 +33,7 @@ pub(super) fn show(ui: &Ui, t: Theme, panel: &Panel, at: Pos2) -> Option<Intent>
         super::identity(ui, t, panel, true);
         divider(ui, t);
         let details = item(ui, t, icons::INFO, "查看进程详情", Ok(()), false);
+        let history = item(ui, t, icons::CHART_LINE_UP, "查看性能历史", Ok(()), false);
         let reveal = item(
             ui,
             t,
@@ -52,6 +53,8 @@ pub(super) fn show(ui: &Ui, t: Theme, panel: &Panel, at: Pos2) -> Option<Intent>
         );
         if details {
             Some(Intent::Details)
+        } else if history {
+            Some(Intent::History)
         } else if reveal {
             Some(Intent::Run(Action::Reveal))
         } else if end {

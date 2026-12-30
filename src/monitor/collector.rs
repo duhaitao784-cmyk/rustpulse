@@ -147,6 +147,7 @@ impl Collector {
                 local_time,
                 metrics,
                 rankings: crate::model::history::Rankings::capture(&processes),
+                process_history: crate::model::process_history::Frame::capture(&processes),
             },
             processes,
         })

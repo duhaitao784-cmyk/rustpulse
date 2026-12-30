@@ -30,6 +30,7 @@ fn frame(at: Instant, processes: Vec<Process>) -> Reading {
             local_time: "12:34:56".to_owned(),
             metrics: Metrics::default(),
             rankings: Default::default(),
+            process_history: Default::default(),
         },
         processes,
         network: NetworkSnapshot::empty(),

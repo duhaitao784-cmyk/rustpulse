@@ -97,6 +97,7 @@ fn frame(start: Instant, ms: u64, processes: Vec<Process>) -> Snapshot {
                 ..Default::default()
             },
             rankings: Default::default(),
+            process_history: Default::default(),
         },
         processes,
         network: NetworkSnapshot::empty(),

@@ -13,6 +13,8 @@ mod lifecycle;
 mod network;
 mod performance;
 #[cfg(windows)]
+mod process_history;
+#[cfg(windows)]
 mod process_menu;
 mod process_tree;
 mod system;
@@ -41,6 +43,7 @@ fn sample() -> Snapshot {
         network: crate::model::network::NetworkSnapshot::empty(),
         sample: Sample {
             rankings: Default::default(),
+            process_history: Default::default(),
             at: Instant::now(),
             local_time: "09:25:10".to_owned(),
             metrics: Metrics {

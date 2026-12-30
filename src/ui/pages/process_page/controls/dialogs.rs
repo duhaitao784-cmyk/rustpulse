@@ -68,7 +68,7 @@ pub(super) fn confirm(ctx: &Context, t: Theme, target: &Panel) -> Option<Intent>
     }
 }
 
-fn secondary(t: Theme, text: &str) -> Button<'_> {
+pub(super) fn secondary(t: Theme, text: &str) -> Button<'_> {
     Button::new(RichText::new(text).size(14.0).color(t.fg))
         .fill(t.surface)
         .stroke(t.border())
@@ -93,7 +93,7 @@ pub(super) fn details(
             serif(21.0),
             t.fg,
         );
-        let status = if target.gone {
+        let status = if target.unavailable.is_some() {
             "最后一次采样".into()
         } else if live.paused {
             "已暂停刷新".into()
@@ -127,7 +127,7 @@ pub(super) fn details(
         let mut next = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            let width = ui.available_width() - 110.0;
+            let width = ui.available_width() - 230.0;
             let allowed = target.allowed(Action::Reveal);
             let mut show = ui.add_enabled(
                 allowed.is_ok(),
@@ -138,6 +138,12 @@ pub(super) fn details(
             }
             if show.clicked() && allowed.is_ok() {
                 next = Some(Intent::Run(Action::Reveal));
+            }
+            if ui
+                .add_sized([110.0, 37.0], secondary(t, "性能历史"))
+                .clicked()
+            {
+                next = Some(Intent::History);
             }
             if ui.add_sized([100.0, 37.0], secondary(t, "关闭")).clicked() {
                 next = Some(Intent::Close);

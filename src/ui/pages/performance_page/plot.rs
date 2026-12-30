@@ -251,6 +251,7 @@ mod tests {
         ] {
             live.push(Sample {
                 rankings: Default::default(),
+                process_history: Default::default(),
                 at: start + Duration::from_secs(18 - age),
                 local_time: String::new(),
                 metrics: Metrics {
