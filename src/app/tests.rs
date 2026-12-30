@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 mod performance;
 #[cfg(windows)]
 mod process_menu;
+mod process_tree;
 mod system;
 
 // 固定的交互测试数据只在测试编译时使用，不启动后台线程。

@@ -248,6 +248,16 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn snapshot_links_a_live_child_to_its_creator() {
+        let (mut child, key) = crate::actions::tests::controlled_child();
+        let snapshot = Collector::new().unwrap().sample().unwrap();
+        let process = snapshot.processes.iter().find(|p| p.key == key).unwrap();
+        assert_eq!(process.parent_pid, Some(std::process::id()));
+        assert!(child.wait().unwrap().success());
+    }
+
+    #[test]
     fn samples_real_processes_and_warms_up_rates() {
         let mut source = Collector::new().unwrap();
         let first = source.sample().unwrap();

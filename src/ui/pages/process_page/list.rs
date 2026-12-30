@@ -1,22 +1,43 @@
+use super::tree::{Row, Tree};
 use crate::model::{Process, ProcessKey};
 use std::cmp::Ordering;
 
-#[derive(Default)]
+#[cfg(test)]
+mod tests;
+
 pub(super) struct ProcessList {
     pub query: String,
-    pub sort: Column,
-    pub ascending: bool,
+    pub tree_mode: bool,
+    list_order: (Column, bool),
+    tree_order: (Column, bool),
+    tree: Tree,
     pub selected: Option<ProcessKey>,
-    pub visible: Vec<usize>,
+    pub matched: usize,
+    pub visible: Vec<Row>,
     pub data: Vec<Process>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+impl Default for ProcessList {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            tree_mode: false,
+            list_order: (Column::Cpu, false),
+            tree_order: (Column::Name, true),
+            tree: Tree::default(),
+            selected: None,
+            matched: 0,
+            visible: Vec::new(),
+            data: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Column {
     Name,
     Pid,
     State,
-    #[default]
     Cpu,
     Memory,
     Read,
@@ -96,31 +117,86 @@ impl ProcessList {
         self.rebuild();
     }
 
+    pub fn order(&self) -> (Column, bool) {
+        if self.tree_mode {
+            self.tree_order
+        } else {
+            self.list_order
+        }
+    }
+
+    pub fn selected_row(&self) -> Option<Row> {
+        let key = self.selected?;
+        self.visible
+            .iter()
+            .find(|row| self.data[row.index].key == key)
+            .copied()
+    }
+
     pub fn sort_by(&mut self, column: Column) {
-        self.ascending = if column == self.sort {
-            !self.ascending
+        let order = if self.tree_mode {
+            &mut self.tree_order
+        } else {
+            &mut self.list_order
+        };
+        let ascending = if column == order.0 {
+            !order.1
         } else {
             matches!(column, Column::Name | Column::Pid | Column::State)
         };
-        self.sort = column;
+        *order = (column, ascending);
         self.rebuild();
     }
 
-    /// 只在收到新样本、搜索或排序变化时重建索引，不在鼠标移动时重复排序。
+    pub fn search_changed(&mut self) {
+        self.tree.search_changed(!self.query.trim().is_empty());
+        self.rebuild();
+    }
+
+    pub fn toggle(&mut self, key: ProcessKey) {
+        self.tree.toggle(key);
+        self.rebuild();
+    }
+
+    pub fn fold_all(&mut self, collapsed: bool) {
+        self.tree.set_all(collapsed);
+        self.rebuild();
+    }
+
+    /// 只在收到新样本或视图变化时重建索引，不在鼠标移动时重复排序。
     pub fn rebuild(&mut self) {
-        let query = self.query.trim().to_lowercase();
-        self.visible.clear();
-        for (i, p) in self.data.iter().enumerate() {
-            if query.is_empty()
-                || p.name.to_lowercase().contains(&query)
-                || p.key.pid.to_string().contains(&query)
-            {
-                self.visible.push(i);
-            }
+        if self.data.is_empty() {
+            // 采集暂时失败时不丢弃折叠状态，恢复后再核对进程实例。
+            self.visible.clear();
+            self.matched = 0;
+            return;
         }
-        self.visible.sort_unstable_by(|&a, &b| {
-            self.sort
-                .compare(&self.data[a], &self.data[b], self.ascending)
-        });
+        let query = self.query.trim().to_lowercase();
+        let matches: Vec<_> = self
+            .data
+            .iter()
+            .map(|p| {
+                query.is_empty()
+                    || p.name.to_lowercase().contains(&query)
+                    || p.key.pid.to_string().contains(&query)
+            })
+            .collect();
+        self.matched = matches.iter().filter(|&&hit| hit).count();
+        let (sort, ascending) = self.order();
+        let mut order: Vec<_> = (0..self.data.len())
+            .filter(|&i| self.tree_mode || matches[i])
+            .collect();
+        order.sort_unstable_by(|&a, &b| sort.compare(&self.data[a], &self.data[b], ascending));
+        self.visible = if self.tree_mode {
+            self.tree.rows(&self.data, order, &matches)
+        } else {
+            order
+                .into_iter()
+                .map(|index| Row {
+                    index,
+                    ..Default::default()
+                })
+                .collect()
+        };
     }
 }
