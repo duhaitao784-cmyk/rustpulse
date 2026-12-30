@@ -15,18 +15,20 @@ struct Counters {
 
 pub(super) struct Collector {
     system: System,
+    physical_cores: Option<usize>,
     disks: Option<Disks>,
     networks: Option<Networks>,
     last_at: Option<Instant>,
     processes: HashMap<ProcessKey, Counters>,
-    disk_bytes: HashMap<PathBuf, u64>,
-    network_bytes: HashMap<OsString, u64>,
+    disk_bytes: HashMap<PathBuf, [u64; 2]>,
+    network_bytes: HashMap<OsString, [u64; 2]>,
 }
 
 impl Collector {
     pub fn new() -> Result<Self, sysinfo::Error> {
         Ok(Self {
             system: System::new()?,
+            physical_cores: System::physical_core_count().ok().filter(|&n| n > 0),
             // 某项硬件不可用时，其余指标和进程列表仍可正常刷新。
             disks: Disks::new().ok(),
             networks: Networks::new().ok(),
@@ -108,33 +110,32 @@ impl Collector {
         }
         self.processes = next;
 
-        let total = self.system.total_memory();
-        let cpu = self.system.global_cpu_usage();
+        let usage = |percent: f32| {
+            (elapsed.is_some() && percent.is_finite() && cores > 0)
+                .then(|| percent.clamp(0.0, 100.0))
+        };
+        let [disk_read_mb_sec, disk_write_mb_sec] = self.disk_rates(elapsed);
+        let [download_mbps, upload_mbps] = self.network_rates(elapsed);
         let metrics = Metrics {
-            cpu_percent: (elapsed.is_some() && cores > 0 && cpu.is_finite())
-                .then(|| cpu.clamp(0.0, 100.0)),
-            memory_percent: (total > 0)
-                .then(|| self.system.used_memory() as f32 / total as f32 * 100.0),
-            disk_mb_sec: self.disks.as_mut().and_then(|disks| {
-                disks.refresh_specifics(true, DiskRefreshKind::nothing().with_io_usage());
-                let totals = disks.iter().filter_map(|disk| {
-                    let io = disk.usage();
-                    let bytes = io.total_read_bytes.checked_add(io.total_written_bytes)?;
-                    (bytes > 0).then(|| (disk.mount_point().to_owned(), bytes))
-                });
-                device_rate(&mut self.disk_bytes, totals, elapsed).map(|v| v / 1_000_000.0)
-            }),
-            network_mbps: self.networks.as_mut().and_then(|networks| {
-                networks.refresh(true);
-                let totals = networks.iter().filter_map(|(name, data)| {
-                    Some((
-                        name.clone(),
-                        data.total_received()
-                            .checked_add(data.total_transmitted())?,
-                    ))
-                });
-                device_rate(&mut self.network_bytes, totals, elapsed).map(|v| v * 8.0 / 1_000_000.0)
-            }),
+            cpu_percent: usage(self.system.global_cpu_usage()),
+            logical_cpus: self
+                .system
+                .cpus()
+                .iter()
+                .map(|cpu| usage(cpu.usage()))
+                .collect(),
+            cpu_model: self
+                .system
+                .cpus()
+                .first()
+                .map(|c| c.brand().trim().to_owned())
+                .unwrap_or_default(),
+            physical_cores: self.physical_cores,
+            memory: super::memory::sample(&self.system),
+            disk_read_mb_sec,
+            disk_write_mb_sec,
+            download_mbps,
+            upload_mbps,
         };
         Ok(Snapshot {
             sample: Sample {
@@ -144,6 +145,35 @@ impl Collector {
             },
             processes,
         })
+    }
+
+    fn disk_rates(&mut self, elapsed: Option<f64>) -> [Option<f32>; 2] {
+        let Some(disks) = &mut self.disks else {
+            return [None; 2];
+        };
+        disks.refresh_specifics(true, DiskRefreshKind::nothing().with_io_usage());
+        let totals = disks.iter().filter_map(|disk| {
+            let io = disk.usage();
+            let bytes = [io.total_read_bytes, io.total_written_bytes];
+            (bytes != [0, 0]).then(|| (disk.mount_point().to_owned(), bytes))
+        });
+        device_rates(&mut self.disk_bytes, totals, elapsed)
+            .map(|rate| rate.map(|bytes| bytes / 1_000_000.0))
+    }
+
+    fn network_rates(&mut self, elapsed: Option<f64>) -> [Option<f32>; 2] {
+        let Some(networks) = &mut self.networks else {
+            return [None; 2];
+        };
+        networks.refresh(true);
+        let totals = networks.iter().map(|(name, data)| {
+            (
+                name.clone(),
+                [data.total_received(), data.total_transmitted()],
+            )
+        });
+        device_rates(&mut self.network_bytes, totals, elapsed)
+            .map(|rate| rate.map(|bytes| bytes * 8.0 / 1_000_000.0))
     }
 }
 
@@ -156,19 +186,24 @@ fn cpu_percent(current: u64, old: u64, elapsed: f64, cores: usize) -> Option<f32
     Some(percent.clamp(0.0, 100.0) as f32)
 }
 
-// 仅对两次采样中都存在的设备求差，忽略新接入设备的历史流量和重置的计数器。
-fn device_rate<K: Hash + Eq>(
-    previous: &mut HashMap<K, u64>,
-    totals: impl Iterator<Item = (K, u64)>,
+// 分别对读取和写入（或接收和发送）求差。新设备、计数器重置和缺失数据
+// 不会制造尖峰，也不会让另一个方向的有效速率丢失。
+fn device_rates<K: Hash + Eq>(
+    previous: &mut HashMap<K, [u64; 2]>,
+    totals: impl Iterator<Item = (K, [u64; 2])>,
     elapsed: Option<f64>,
-) -> Option<f32> {
-    let current: HashMap<_, _> = totals.collect();
-    let old = std::mem::replace(previous, current);
-    let bytes = previous
-        .iter()
-        .filter_map(|(key, value)| value.checked_sub(*old.get(key)?))
-        .reduce(u64::saturating_add)?;
-    Some((bytes as f64 / elapsed?) as f32)
+) -> [Option<f32>; 2] {
+    let old = std::mem::replace(previous, totals.collect());
+    let Some(seconds) = elapsed.filter(|s| s.is_finite() && *s > 0.0) else {
+        return [None; 2];
+    };
+    std::array::from_fn(|i| {
+        let delta = previous
+            .iter()
+            .filter_map(|(key, value)| value[i].checked_sub(old.get(key)?[i]))
+            .reduce(u64::saturating_add)?;
+        Some((delta as f64 / seconds) as f32)
+    })
 }
 
 #[cfg(test)]
@@ -188,12 +223,28 @@ mod tests {
     fn device_changes_do_not_create_spikes() {
         let mut old = HashMap::new();
         let mut tick =
-            |totals: &[(u8, u64)]| device_rate(&mut old, totals.iter().copied(), Some(2.0));
-        assert_eq!(tick(&[(1, 500)]), None);
-        assert_eq!(tick(&[(1, 700), (2, 100_000)]), Some(100.0));
-        assert_eq!(tick(&[(1, 100), (2, 100_500)]), Some(250.0));
-        assert_eq!(tick(&[(1, 100)]), Some(0.0));
-        assert_eq!(tick(&[]), None);
+            |totals: &[(u8, [u64; 2])]| device_rates(&mut old, totals.iter().copied(), Some(2.0));
+        assert_eq!(tick(&[(1, [500, 100])]), [None, None]);
+        assert_eq!(
+            tick(&[(1, [700, 200]), (2, [100_000, 150])]),
+            [Some(100.0), Some(50.0)]
+        );
+        assert_eq!(
+            tick(&[(1, [100, 300]), (2, [100_500, 350])]),
+            [Some(250.0), Some(150.0)]
+        );
+        assert_eq!(tick(&[(1, [100, 50])]), [Some(0.0), None]);
+        assert_eq!(tick(&[]), [None, None]);
+    }
+
+    #[test]
+    fn directional_rates_are_independent_and_use_elapsed_time() {
+        let mut old = HashMap::new();
+        let mut tick = |bytes, seconds| device_rates(&mut old, [(1, bytes)].into_iter(), seconds);
+        assert_eq!(tick([10, 20], None), [None, None]);
+        assert_eq!(tick([510, 270], Some(0.5)), [Some(1000.0), Some(500.0)]);
+        assert_eq!(tick([1000, 400], Some(0.0)), [None, None]);
+        assert_eq!(tick([0, 500], Some(2.0)), [None, Some(50.0)]);
     }
 
     #[test]
@@ -210,12 +261,41 @@ mod tests {
             me.cpu_percent.is_none() && me.read_bytes_sec.is_none() && me.write_bytes_sec.is_none()
         );
         assert!(first.sample.metrics.cpu_percent.is_none());
-        assert!(first.sample.metrics.memory_percent.is_some());
+        let memory = first.sample.metrics.memory.unwrap();
+        assert_eq!(
+            memory.total_bytes,
+            memory.used_bytes() + memory.available_bytes
+        );
+        assert!((0.0..=100.0).contains(&memory.percent()));
+        #[cfg(windows)]
+        {
+            let d = memory.details.expect("应能读取 Windows 内存性能计数器");
+            assert!(d.committed > 0 && d.commit_limit > 0 && d.commit_peak >= d.committed);
+        }
+        assert!(!first.sample.metrics.logical_cpus.is_empty());
+        assert!(
+            first
+                .sample
+                .metrics
+                .logical_cpus
+                .iter()
+                .all(Option::is_none)
+        );
+        assert_eq!(first.sample.metrics.disk_read_mb_sec, None);
+        assert_eq!(first.sample.metrics.upload_mbps, None);
         std::thread::sleep(super::super::INTERVAL);
         let second = source.sample().unwrap();
         let updated = second.processes.iter().find(|p| p.key == me.key).unwrap();
         assert!((0.0..=100.0).contains(&updated.cpu_percent.unwrap()));
         assert!(updated.read_bytes_sec.is_some() && updated.write_bytes_sec.is_some());
-        assert!((0.0..=100.0).contains(&second.sample.metrics.cpu_percent.unwrap()));
+        let metrics = &second.sample.metrics;
+        assert!((0.0..=100.0).contains(&metrics.cpu_percent.unwrap()));
+        assert_eq!(metrics.logical_cpus.len(), source.system.cpus().len());
+        assert!(
+            metrics
+                .logical_cpus
+                .iter()
+                .all(|v| v.is_some_and(|n| (0.0..=100.0).contains(&n)))
+        );
     }
 }

@@ -5,6 +5,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Ve
 use egui_phosphor::regular as icons;
 use std::time::{Duration, Instant, SystemTime};
 
+mod performance;
 #[cfg(windows)]
 mod process_menu;
 
@@ -31,9 +32,18 @@ fn sample() -> Snapshot {
             local_time: "09:25:10".to_owned(),
             metrics: Metrics {
                 cpu_percent: Some(18.2),
-                memory_percent: Some(50.0),
-                disk_mb_sec: Some(250.0),
-                network_mbps: Some(0.25),
+                logical_cpus: vec![Some(8.0), Some(28.4)],
+                cpu_model: "Test CPU".into(),
+                physical_cores: Some(1),
+                memory: Some(crate::model::Memory {
+                    total_bytes: 16 << 30,
+                    available_bytes: 8 << 30,
+                    details: None,
+                }),
+                disk_read_mb_sec: Some(200.0),
+                disk_write_mb_sec: Some(50.0),
+                download_mbps: Some(0.2),
+                upload_mbps: Some(0.05),
             },
         },
         processes: vec![

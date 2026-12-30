@@ -1,4 +1,5 @@
 mod collector;
+mod memory;
 
 use crate::model::Snapshot;
 use collector::Collector;

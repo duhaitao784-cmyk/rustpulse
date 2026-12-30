@@ -39,60 +39,70 @@ impl Resource {
         }
     }
 
-    pub fn unit(self) -> &'static str {
-        match self {
-            Self::Cpu | Self::Memory => "%",
-            Self::Disk => "MB/s",
-            Self::Network => "Mbps",
+    pub fn scale(self, value: f32) -> (f32, &'static str) {
+        let units = match self {
+            Resource::Disk => ["B/s", "KB/s", "MB/s", "GB/s"],
+            Resource::Network => ["bps", "Kbps", "Mbps", "Gbps"],
+            _ => return (1.0, "%"),
+        };
+        if value >= 1000.0 {
+            (0.001, units[3])
+        } else if value >= 1.0 || value == 0.0 {
+            (1.0, units[2])
+        } else if value >= 0.001 {
+            (1000.0, units[1])
+        } else {
+            (1_000_000.0, units[0])
         }
     }
 
-    fn value(self, metrics: Metrics) -> Option<f32> {
+    fn value(self, metrics: &Metrics) -> Option<f32> {
         match self {
             Self::Cpu => metrics.cpu_percent,
-            Self::Memory => metrics.memory_percent,
-            Self::Disk => metrics.disk_mb_sec,
-            Self::Network => metrics.network_mbps,
+            Self::Memory => Some(metrics.memory?.percent()),
+            Self::Disk => Some(metrics.disk_read_mb_sec? + metrics.disk_write_mb_sec?),
+            Self::Network => Some(metrics.download_mbps? + metrics.upload_mbps?),
         }
     }
 
     pub fn current(self, live: &LiveView) -> Option<f32> {
-        self.value(live.history.back()?.metrics)
+        self.value(&live.history.back()?.metrics)
     }
 
     /// 横轴使用实际经过的秒数。刚启动或暂停过的窗口不会补造数据。
     pub fn series(self, live: &LiveView, seconds: f32) -> Vec<(f32, f32)> {
-        let Some(last) = live.history.back() else {
-            return Vec::new();
-        };
-        live.history
-            .iter()
-            .filter_map(|sample| {
-                let age = last.at.duration_since(sample.at).as_secs_f32();
-                let value = self.value(sample.metrics)?;
-                (age <= seconds).then_some((age, value))
-            })
-            .collect()
+        live.series(seconds, |m| self.value(m))
     }
 
     pub fn ceiling(self, peak: f32) -> f32 {
         match self {
             Self::Cpu | Self::Memory => 100.0,
             Self::Disk | Self::Network => {
-                let step = (peak / 4.0).max(0.25);
+                if peak <= 0.0 {
+                    return 1.0;
+                }
+                // 为峰值留出少量余白，使用整齐的刻度，避免低流量全挤在基线上。
+                let step = peak * 1.05 / 4.0;
                 let unit = 10.0_f32.powf(step.log10().floor());
-                (step / unit).ceil() * unit * 4.0
+                let tick = if step < 2.0 * unit {
+                    unit / 4.0
+                } else {
+                    unit / 2.0
+                };
+                (step / tick).ceil() * tick * 4.0
             }
         }
     }
 
-    pub fn format(self, value: Option<f32>) -> String {
-        match value {
+    pub fn formatted(self, value: Option<f32>) -> (String, &'static str) {
+        let (factor, unit) = self.scale(value.unwrap_or_default());
+        let number = match value.map(|v| v * factor) {
             Some(v) if v > 0.0 && v < 0.1 => "<0.1".into(),
             Some(v) if v >= 1000.0 => format!("{v:.0}"),
             Some(v) => format!("{v:.1}"),
             None => "—".into(),
-        }
+        };
+        (number, unit)
     }
 
     fn description(self) -> &'static str {
@@ -156,7 +166,7 @@ pub fn metric_cards(
             theme.secondary,
         );
         let current = resource.current(live);
-        let value = resource.format(current);
+        let (value, unit) = resource.formatted(current);
         let number = p.text(
             at + vec2(16.0, y + 31.0),
             Align2::LEFT_CENTER,
@@ -167,7 +177,7 @@ pub fn metric_cards(
         p.text(
             number.right_center() + vec2(5.0, 4.0),
             Align2::LEFT_CENTER,
-            resource.unit(),
+            unit,
             FontId::proportional(14.0),
             theme.secondary,
         );
@@ -182,7 +192,7 @@ pub fn metric_cards(
             let low = data.iter().map(|p| p.1).fold(peak, f32::min);
             let margin = match resource {
                 Resource::Cpu | Resource::Memory => 3.0,
-                _ => (peak * 0.12).max(0.05),
+                _ => (peak * 0.12).max(0.000_001),
             };
             let span = data.first().map_or(1.0, |point| point.0.max(1.0));
             chart(
@@ -219,7 +229,14 @@ pub fn chart(
     color: Color32,
 ) {
     let (low, high) = bounds.into_inner();
-    let stroke = Stroke::new(if rect.height() > 80.0 { 2.3 } else { 1.65 }, color);
+    let width = if rect.height() > 80.0 {
+        2.3
+    } else if rect.height() < 32.0 {
+        1.25
+    } else {
+        1.65
+    };
+    let stroke = Stroke::new(width, color);
     let mut points = Vec::with_capacity(samples.len());
     let mut fill = Mesh::default();
     for (i, &(age, value)) in samples.iter().enumerate() {
@@ -227,7 +244,12 @@ pub fn chart(
         let height = ((value - low) / (high - low)).clamp(0.0, 1.0);
         let point = pos2(x, rect.bottom() - height * rect.height());
         if i > 0 && samples[i - 1].0 - age > 1.8 {
-            p.line(std::mem::take(&mut points), stroke);
+            if points.len() == 1 {
+                p.circle_filled(points[0], width, color);
+            } else {
+                p.line(std::mem::take(&mut points), stroke);
+            }
+            points.clear();
         }
         if !points.is_empty() {
             let n = 2 * i as u32;
@@ -241,7 +263,7 @@ pub fn chart(
     if let Some(&end) = points.last() {
         p.add(Shape::mesh(fill));
         p.line(points, stroke);
-        p.circle_filled(end, 2.5, color);
+        p.circle_filled(end, if rect.height() < 32.0 { 1.5 } else { 2.5 }, color);
     }
 }
 
@@ -250,6 +272,34 @@ mod tests {
     use super::*;
     use crate::model::Sample;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn cards_sum_only_complete_pairs_and_keep_low_rates_legible() {
+        let mut metrics = Metrics {
+            disk_read_mb_sec: Some(0.125),
+            disk_write_mb_sec: Some(0.375),
+            download_mbps: Some(0.0002),
+            upload_mbps: Some(0.0003),
+            ..Default::default()
+        };
+        let disk = Resource::Disk;
+        let net = Resource::Network;
+        assert_eq!(
+            disk.formatted(disk.value(&metrics)),
+            ("500.0".into(), "KB/s")
+        );
+        assert_eq!(net.formatted(net.value(&metrics)), ("500.0".into(), "bps"));
+        assert_eq!(disk.formatted(Some(2500.0)), ("2.5".into(), "GB/s"));
+        assert_eq!(net.formatted(Some(1200.0)), ("1.2".into(), "Gbps"));
+        for peak in [0.000_002, 0.0075, 0.38, 2.2, 8.0, 158.0, 2580.0] {
+            assert!((peak..=1.35 * peak).contains(&net.ceiling(peak)));
+        }
+        assert!(net.ceiling(0.0) > 0.0);
+        metrics.download_mbps = None;
+        metrics.disk_write_mb_sec = None;
+        assert!(net.value(&metrics).is_none());
+        assert!(disk.value(&metrics).is_none());
+    }
 
     #[test]
     fn history_expires_by_elapsed_time_and_ignores_missing_values() {

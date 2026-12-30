@@ -5,7 +5,7 @@ use super::Page;
 use crate::model::{Process, ProcessState};
 use crate::ui::{
     LiveView,
-    components::{Resource, action, icon, metric_cards, panel, row},
+    components::{Resource, action, format_memory, icon, metric_cards, panel, row},
     theme::{Theme, strong},
 };
 use controls::ProcessControls;
@@ -443,18 +443,6 @@ fn format_cpu(cpu: Option<f32>) -> String {
         Some(v) if v > 0.0 && v < 0.1 => "<0.1%".into(),
         Some(v) => format!("{v:.1}%"),
         None => "—".into(),
-    }
-}
-
-fn format_memory(memory: Option<u64>) -> String {
-    let Some(bytes) = memory else {
-        return "—".into();
-    };
-    let mib = bytes as f64 / 1_048_576.0;
-    if mib >= 1024.0 {
-        format!("{:.2} GiB", mib / 1024.0)
-    } else {
-        format!("{mib:.1} MiB")
     }
 }
 

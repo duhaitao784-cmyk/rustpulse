@@ -2,7 +2,10 @@ use super::{
     components::{action, icon, page_title},
     theme::Theme,
 };
-use crate::{model::Sample, monitor::INTERVAL};
+use crate::{
+    model::{Metrics, Sample},
+    monitor::INTERVAL,
+};
 use egui::{Align2, FontId, Rect, Ui, vec2};
 use egui_phosphor::regular as icons;
 use std::{collections::VecDeque, time::Duration};
@@ -25,6 +28,21 @@ impl LiveView {
             self.history.pop_front();
         }
         self.history.push_back(sample);
+    }
+
+    /// 曲线与悬停提示共用同一时间原点，缺失读数不按零计算。
+    pub fn window(&self, seconds: f32) -> impl Iterator<Item = (f32, &Sample)> {
+        let last = self.history.back();
+        self.history.iter().filter_map(move |sample| {
+            let age = last?.at.duration_since(sample.at).as_secs_f32();
+            (age <= seconds).then_some((age, sample))
+        })
+    }
+
+    pub fn series(&self, seconds: f32, value: impl Fn(&Metrics) -> Option<f32>) -> Vec<(f32, f32)> {
+        self.window(seconds)
+            .filter_map(|(age, sample)| Some((age, value(&sample.metrics)?)))
+            .collect()
     }
 
     pub fn header(&mut self, ui: &mut Ui, title: &str, theme: Theme) -> Rect {

@@ -67,3 +67,15 @@ pub fn preview_header(ui: &mut Ui, title: &str, theme: Theme) {
     ui.interact(badge, ui.make_persistent_id("sample"), Sense::hover())
         .on_hover_text("页面展示静态示例，尚未采集此电脑的数据。");
 }
+
+pub fn format_memory(memory: Option<u64>) -> String {
+    let Some(bytes) = memory else {
+        return "—".into();
+    };
+    let mib = bytes as f64 / 1_048_576.0;
+    if mib >= 1024.0 {
+        format!("{:.2} GiB", mib / 1024.0)
+    } else {
+        format!("{mib:.1} MiB")
+    }
+}
