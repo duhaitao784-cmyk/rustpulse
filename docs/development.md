@@ -1,6 +1,6 @@
 # RustPulse 开发指南
 
-[返回首页](../README.md) · [开发检查](#开发检查) · [提交与版本](#提交与版本) · [代码入口](#代码入口) · [标志与图标](#标志与图标)
+[返回首页](../README.md) · [开发检查](#开发检查) · [提交与版本](#提交与版本) · [自动发布](#自动发布) · [代码入口](#代码入口) · [标志与图标](#标志与图标)
 
 RustPulse 使用 `sysinfo` 和 Windows API 每秒采集一次本机进程、资源和网络连接数据，用 `egui` 和 `eframe` 显示桌面窗口。
 
@@ -40,6 +40,17 @@ git config --local push.followTags true
 3. 将改动和上述三个文件一起暂存。提交标题使用 `vX.Y.Z 简短说明`，例如 `v0.1.1 补充 Windows 构建说明`。
 4. 钩子会检查暂存内容，提交成功后创建同名附注标签。用 `git tag --points-at HEAD` 核对标签。
 5. 每次提交后用 `git push --atomic --follow-tags origin HEAD` 一并推送当前分支和附注标签，随后核对远端提交。钩子只负责本地校验和打标签。
+
+## 自动发布
+
+推送新的 `vX.Y.Z` 标签后，[GitHub Actions](https://github.com/duhaitao784-cmyk/rustpulse/actions/workflows/release.yml) 自动构建并发布对应版本。仅推送分支不会发布。沿用上面的提交流程即可，无需配置个人令牌。
+
+1. [构建脚本](../tools/build-portable.ps1) 在 Windows 上核对标签、包版本和更新日志，使用锁定的依赖编译 x64 MSVC 发布版。脚本会运行便携存储测试，并检查 EXE 版本和动态运行库依赖。
+2. [发布任务](../.github/workflows/release.yml) 复核远端标签，使用本次更新日志生成中文说明，向 [Releases](https://github.com/duhaitao784-cmyk/rustpulse/releases) 添加 `rustpulse.exe` 并核对 SHA-256。只有这个任务有仓库写权限。首页的[下载链接](https://github.com/duhaitao784-cmyk/rustpulse/releases/latest/download/rustpulse.exe)始终使用相同的附件名。
+
+**本地验证** 在仓库根目录用 PowerShell 7.3 或更高版本运行 `./tools/build-portable.ps1 -Tag v0.16.0`，将示例标签换成当前版本。输出位于 `target\x86_64-pc-windows-msvc\release`，仅在本地构建和检查。
+
+**失败重试** 在 Actions 中打开对应记录，选择「Re-run all jobs」。已发布且附件齐全的版本会跳过，补跑旧版本不会替换最新版。若有同名草稿、预发布版或缺少附件的 Release，请先检查该记录。需要修改代码时按正常流程提交新版本，保留原标签。
 
 ## 代码入口
 

@@ -1,0 +1,100 @@
+name: 发布 Windows 绿色便携版
+run-name: 发布 RustPulse ${{ github.ref_name }}
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.event.created && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 构建并检查 Windows x64 便携版
+        shell: pwsh
+        run: ./tools/build-portable.ps1 -Tag $env:GITHUB_REF_NAME
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: |
+            target/x86_64-pc-windows-msvc/release/rustpulse.exe
+            target/x86_64-pc-windows-msvc/release/changes.md
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # 允许并行编译，依次发布，避免同时更新首页下载入口。
+    concurrency:
+      group: publish-windows
+      queue: max
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+
+      - name: 发布 EXE 和中文更新说明
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          repo="repos/$GH_REPO"
+          if [[ "$(gh api "$repo/commits/refs/tags/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "::error::远端标签已变更，停止发布"
+            exit 1
+          fi
+
+          releases=$(gh api --paginate --slurp "$repo/releases?per_page=100")
+          existing=$(jq -c --arg tag "$tag" '.[][] | select(.tag_name == $tag)' <<< "$releases")
+          if [[ -n "$existing" ]]; then
+            if jq -e '
+              (.draft == false and .prerelease == false) and
+              any(.assets[]; .name == "rustpulse.exe" and .state == "uploaded" and .size > 0)
+            ' <<< "$existing" >/dev/null; then
+              echo "$tag 已发布，保留现有文件"
+              exit 0
+            fi
+            echo "::error::$tag 已有草稿、预发布版或不完整的 Release，请检查后重试"
+            exit 1
+          fi
+
+          # 补跑旧版本时不把最新版下载链接指回旧版。
+          versions=$(jq -r '.[][] | select(.draft == false and .prerelease == false) |
+            .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))' <<< "$releases")
+          latest=false
+          if [[ "$(printf '%s\n' "$versions" "$tag" | sort -V | tail -n 1)" == "$tag" ]]; then
+            latest=true
+          fi
+
+          sha=$(sha256sum rustpulse.exe | cut -d' ' -f1)
+          {
+            printf '**[下载 rustpulse.exe（Windows x64）](%s/%s/releases/download/%s/rustpulse.exe)**\n\n' "$GITHUB_SERVER_URL" "$GH_REPO" "$tag"
+            echo '双击即可运行，无需安装。要保留设置和日报，退出后一起复制 EXE 和同目录下的 `data` 文件夹。'
+            printf '\n### 本次更新\n\n'
+            cat changes.md
+            printf '\n### SHA-256\n\n`%s`\n' "$sha"
+          } > release.md
+
+          gh release create "$tag" rustpulse.exe --verify-tag --latest="$latest" \
+            --title "RustPulse $tag · Windows x64 绿色便携版" --notes-file release.md
+          digest=$(gh api "$repo/releases/tags/$tag" --jq '.assets[] | select(.name == "rustpulse.exe") | .digest')
+          [[ "$digest" == "sha256:$sha" ]] || { echo "::error::发布文件的 SHA-256 不匹配"; exit 1; }
