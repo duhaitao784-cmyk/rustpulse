@@ -1,4 +1,90 @@
 use super::*;
+use egui::{Theme, ThemePreference};
+
+#[test]
+fn system_mode_tracks_changes_even_while_paused_and_preserves_manual_overrides() {
+    for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
+        let mut w = Window::open(size);
+        w.system_theme = Some(Theme::Dark);
+        w.draw(vec![]);
+        assert_eq!(w.ctx.theme(), Theme::Light);
+        w.click("实时 · 1 秒");
+        w.key(Key::F, Modifiers::CTRL);
+        w.draw(vec![Event::Text("9512".into())]);
+        w.click_theme("跟随系统");
+        assert_eq!(w.ctx.theme(), Theme::Dark);
+        for system in [
+            Some(Theme::Light),
+            Some(Theme::Dark),
+            None,
+            Some(Theme::Dark),
+        ] {
+            w.system_theme = system;
+            w.draw(vec![]);
+            let resolved = system.unwrap_or(Theme::Light);
+            assert_eq!(
+                w.ctx.options(|o| o.theme_preference),
+                ThemePreference::System
+            );
+            assert_eq!(w.ctx.theme(), resolved);
+            assert_eq!(
+                w.ctx.global_style().visuals.dark_mode,
+                resolved == Theme::Dark
+            );
+            assert!(w.app.live.paused);
+            assert!(w.visible("Code.exe").is_some());
+            assert!(w.visible("chrome.exe").is_none());
+        }
+
+        // 从系统深色改为固定深色时画面颜色不变，但不应再随系统切换。
+        w.click_theme("深色");
+        w.system_theme = Some(Theme::Light);
+        w.draw(vec![]);
+        assert_eq!(w.ctx.theme(), Theme::Dark);
+        w.click_theme("跟随系统");
+        assert_eq!(w.ctx.theme(), Theme::Light);
+        w.click_theme("浅色");
+        w.system_theme = Some(Theme::Dark);
+        w.draw(vec![]);
+        assert_eq!(w.ctx.theme(), Theme::Light);
+    }
+}
+
+#[test]
+fn compact_appearance_menu_marks_the_preference_and_escape_keeps_search() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    w.system_theme = Some(Theme::Dark);
+    w.click_theme("跟随系统");
+    w.key(Key::B, Modifiers::CTRL);
+    w.key(Key::F, Modifiers::CTRL);
+    w.draw(vec![Event::Text("9512".into())]);
+    assert!(w.visible("1 / 4 个进程").is_some());
+    w.click(icons::MONITOR);
+    let selected = w.visible(icons::CHECK).unwrap();
+    for label in ["浅色", "深色", "跟随系统"] {
+        let row = w.visible(label).unwrap();
+        assert_eq!(
+            row.y_range().contains(selected.center().y),
+            label == "跟随系统"
+        );
+    }
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.visible("跟随系统").is_none());
+    assert!(w.visible("1 / 4 个进程").is_some());
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.visible("4 个进程").is_some());
+    w.key(Key::B, Modifiers::CTRL);
+    assert!(w.visible("跟随系统").is_some());
+    assert_eq!(
+        w.ctx.options(|o| o.theme_preference),
+        ThemePreference::System
+    );
+    w.click("关于");
+    w.system_theme = Some(Theme::Light);
+    w.draw(vec![]);
+    assert!(w.app.show_about);
+    assert_eq!(w.ctx.theme(), Theme::Light);
+}
 
 #[test]
 fn small_text_has_sufficient_contrast_in_both_themes() {
@@ -32,7 +118,10 @@ fn small_text_has_sufficient_contrast_in_both_themes() {
 #[test]
 fn manual_collapse_survives_narrow_windows_and_keeps_the_current_view() {
     let mut w = Window::open(crate::INITIAL_SIZE);
-    assert!(!w.app.dark);
+    assert_eq!(
+        w.ctx.options(|o| o.theme_preference),
+        egui::ThemePreference::Light
+    );
     assert_eq!(w.ctx.theme(), egui::Theme::Light);
     assert!(w.visible("RustPulse").is_some());
     w.click("进程树");
@@ -44,7 +133,7 @@ fn manual_collapse_survives_narrow_windows_and_keeps_the_current_view() {
     assert!(w.visible("RustPulse").is_none());
     assert!(w.visible("匹配 1 个进程").is_some());
     assert!(w.visible("Code.exe").is_some());
-    w.click(icons::MOON);
+    w.click_theme("深色");
     assert_eq!(w.ctx.theme(), egui::Theme::Dark);
     w.screen.set_width(crate::MIN_SIZE.x);
     w.draw(vec![]);
@@ -60,7 +149,8 @@ fn manual_collapse_survives_narrow_windows_and_keeps_the_current_view() {
     assert!(w.app.collapsed);
     w.key(Key::Escape, Modifiers::NONE);
     w.key(Key::B, Modifiers::CTRL);
-    assert!(!w.app.collapsed && w.app.dark && w.app.live.paused);
+    assert!(!w.app.collapsed && w.app.live.paused);
+    assert_eq!(w.ctx.theme(), egui::Theme::Dark);
     assert!(w.visible("RustPulse").is_some());
     assert!(w.visible("匹配 1 个进程").is_some());
     assert!(w.visible("Code.exe").is_some());
@@ -104,10 +194,10 @@ fn every_sidebar_target_remains_reachable_at_height_breakpoints() {
             w.click_page(page);
             assert_eq!(w.app.page, page, "{width} × {height}");
         }
-        w.click(icons::MOON);
-        assert!(w.app.dark);
-        w.click(icons::SUN);
-        assert!(!w.app.dark);
+        w.click_theme("深色");
+        assert_eq!(w.ctx.theme(), egui::Theme::Dark);
+        w.click_theme("浅色");
+        assert_eq!(w.ctx.theme(), egui::Theme::Light);
         w.click("关于");
         assert!(w.app.show_about);
         w.key(Key::Escape, Modifiers::NONE);

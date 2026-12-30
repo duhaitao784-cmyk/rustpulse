@@ -11,7 +11,7 @@ fn update_controls_are_visible_in_both_sizes_and_themes() {
         for dark in [false, true] {
             let mut w = Window::open(size);
             if dark {
-                w.click(icons::MOON);
+                w.click_theme("深色");
             }
             w.click("关于");
             assert!(matches!(w.app.updater.status, Status::Idle));

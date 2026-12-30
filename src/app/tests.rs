@@ -73,6 +73,7 @@ struct Window {
     frame: eframe::Frame,
     app: RustPulse,
     screen: Rect,
+    system_theme: Option<egui::Theme>,
     labels: Vec<(String, Rect)>,
     copied: Option<String>,
 }
@@ -93,6 +94,7 @@ impl Window {
             app,
             frame: eframe::Frame::_new_kittest(),
             screen: Rect::from_min_size(Pos2::ZERO, size),
+            system_theme: None,
             labels: Vec::new(),
             copied: None,
         };
@@ -103,6 +105,7 @@ impl Window {
     fn draw(&mut self, events: Vec<Event>) {
         let input = RawInput {
             screen_rect: Some(self.screen),
+            system_theme: self.system_theme,
             events,
             ..Default::default()
         };
@@ -136,6 +139,18 @@ impl Window {
 
     fn click(&mut self, label: &str) {
         self.click_with(label, PointerButton::Primary);
+    }
+
+    fn click_theme(&mut self, label: &str) {
+        if self.visible("跟随系统").is_none() {
+            let current = self.ctx.options(|o| o.theme_preference);
+            self.click(match current {
+                egui::ThemePreference::Light => icons::SUN,
+                egui::ThemePreference::Dark => icons::MOON,
+                egui::ThemePreference::System => icons::MONITOR,
+            });
+        }
+        self.click(label);
     }
 
     fn click_page(&mut self, page: Page) {
@@ -220,10 +235,10 @@ fn sidebar_and_shortcuts_switch_pages_in_both_layouts() {
         assert_eq!(window.app.page, Page::System);
         assert!(window.visible("TEST-WORKSTATION").is_some());
         assert!(window.visible("系统运行时间").is_some());
-        window.click(icons::MOON);
-        assert!(window.app.dark);
-        window.click(icons::SUN);
-        assert!(!window.app.dark);
+        window.click_theme("深色");
+        assert_eq!(window.ctx.theme(), egui::Theme::Dark);
+        window.click_theme("浅色");
+        assert_eq!(window.ctx.theme(), egui::Theme::Light);
         window.key(Key::Num1, Modifiers::CTRL);
         assert_eq!(window.app.page, Page::Processes);
         window.key(Key::Num2, Modifiers::CTRL);

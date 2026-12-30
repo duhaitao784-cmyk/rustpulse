@@ -139,12 +139,13 @@ fn sidebar_is_usable_while_performance_is_paused_and_empty_days_are_honest() {
         assert!(w.visible("昨天没有有效统计").is_some());
         assert!(w.visible("browser.exe").is_none());
         w.click("今天");
-        w.click(icons::MOON);
-        assert!(w.app.dark);
-        w.click(icons::SUN);
-        assert!(!w.app.dark);
+        w.click_theme("深色");
+        assert_eq!(w.ctx.theme(), egui::Theme::Dark);
+        w.click_theme("浅色");
+        assert_eq!(w.ctx.theme(), egui::Theme::Light);
         w.click_page(Page::Daily);
-        assert!(!w.app.dark && w.app.live.paused);
+        assert_eq!(w.ctx.theme(), egui::Theme::Light);
+        assert!(w.app.live.paused);
         w.key(Key::F, Modifiers::CTRL);
         w.draw(vec![Event::Text("NO_MATCH".into())]);
         w.draw(vec![]);

@@ -1,3 +1,5 @@
+mod appearance;
+
 use super::{
     VERSION,
     brand::Symbol,
@@ -12,14 +14,7 @@ pub fn can_toggle(width: f32) -> bool {
     width >= 860.0
 }
 
-pub fn show(
-    ui: &mut Ui,
-    page: &mut Page,
-    dark: &mut bool,
-    collapsed: &mut bool,
-    t: Theme,
-    unread: u64,
-) -> bool {
+pub fn show(ui: &mut Ui, page: &mut Page, collapsed: &mut bool, t: Theme, unread: u64) -> bool {
     let toggle = can_toggle(ui.available_width());
     let compact = !toggle || *collapsed;
     let footer = !compact && ui.available_height() >= 500.0;
@@ -38,9 +33,9 @@ pub fn show(
             navigation(ui, t, page, unread, compact, switch_y);
             let switch = Rect::from_center_size(
                 pos2(area.center().x, switch_y),
-                vec2(if compact { 38.0 } else { area.width() - 36.0 }, 36.0),
+                vec2(if compact { 40.0 } else { area.width() - 24.0 }, 36.0),
             );
-            appearance(ui, t, switch, dark, compact);
+            appearance::show(ui, t, switch, compact);
             footer && identity(ui, t, area)
         })
         .inner;
@@ -223,52 +218,6 @@ fn navigation(ui: &Ui, t: Theme, page: &mut Page, unread: u64, compact: bool, sw
             .clicked()
         {
             *page = item;
-        }
-    }
-}
-
-fn appearance(ui: &Ui, t: Theme, rect: Rect, dark: &mut bool, compact: bool) {
-    let p = ui.painter();
-    if compact {
-        let click = action(ui, rect, "switch");
-        if click.hovered() || click.has_focus() {
-            p.rect_filled(rect, 8, t.selected);
-        }
-        let (glyph, label) = if *dark {
-            (icons::SUN, "切换到浅色")
-        } else {
-            (icons::MOON, "切换到深色")
-        };
-        icon(p, rect.center(), glyph, 20.0, t.secondary);
-        if click.on_hover_text(label).clicked() {
-            *dark = !*dark;
-        }
-        return;
-    }
-    p.rect_filled(rect, 10, t.selected);
-    for (is_dark, label, glyph) in [(false, "浅色", icons::SUN), (true, "深色", icons::MOON)] {
-        let at = rect.center() + vec2(rect.width() * if is_dark { 0.25 } else { -0.25 }, 0.0);
-        let button = Rect::from_center_size(at, vec2(rect.width() / 2.0 - 6.0, 30.0));
-        let response = action(ui, button, label);
-        let active = *dark == is_dark;
-        if active {
-            p.rect_filled(button, 7, t.panel);
-        }
-        let color = if active || response.hovered() || response.has_focus() {
-            t.fg
-        } else {
-            t.muted
-        };
-        icon(p, at - vec2(19.0, 0.0), glyph, 17.0, color);
-        p.text(
-            at + vec2(9.0, 0.0),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.0),
-            color,
-        );
-        if response.clicked() {
-            *dark = is_dark;
         }
     }
 }

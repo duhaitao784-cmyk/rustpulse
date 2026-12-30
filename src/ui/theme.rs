@@ -69,6 +69,10 @@ impl Theme {
 }
 
 pub fn install(ctx: &Context) {
+    ctx.options_mut(|options| {
+        options.theme_preference = egui::ThemePreference::Light;
+        options.fallback_theme = egui::Theme::Light;
+    });
     install_fonts(ctx);
     // 原生控件、选择区和悬浮提示也使用页面的配色。
     for mode in [egui::Theme::Light, egui::Theme::Dark] {

@@ -16,7 +16,8 @@ pub struct RustPulse {
     tracker: Option<Lifecycle>,
     live: ui::LiveView,
     page: Page,
-    dark: bool,
+    #[cfg(windows)]
+    title_bar_theme: Option<egui::Theme>,
     collapsed: bool,
     processes: ProcessPage,
     performance: PerformancePage,
@@ -53,14 +54,14 @@ impl RustPulse {
     }
 
     fn init(ctx: &egui::Context) -> Self {
-        ctx.set_theme(egui::Theme::Light);
         ui::theme::install(ctx);
         Self {
             monitor: None,
             tracker: None,
             live: ui::LiveView::default(),
             page: Page::default(),
-            dark: false,
+            #[cfg(windows)]
+            title_bar_theme: None,
             collapsed: false,
             processes: ProcessPage::default(),
             performance: PerformancePage::default(),
@@ -168,7 +169,7 @@ impl eframe::App for RustPulse {
                 self.alerts.update(report);
             }
         }
-        let old = (self.page, self.dark, self.collapsed);
+        let old = (self.page, self.collapsed);
         if !self.show_about
             && !self.processes.blocks_shortcuts()
             && !self.alerts.editing()
@@ -177,11 +178,19 @@ impl eframe::App for RustPulse {
         {
             self.shortcuts(ui.ctx());
         }
-        let theme = Theme::new(self.dark);
+        // egui 在每帧开始时根据用户选择和系统外观解析实际主题。
+        let mode = ui.ctx().theme();
+        let theme = Theme::new(mode == egui::Theme::Dark);
+        #[cfg(windows)]
+        if self.title_bar_theme != Some(mode)
+            && let Some(window) = _frame.winit_window()
+        {
+            theme.apply_title_bar(window);
+            self.title_bar_theme = Some(mode);
+        }
         self.show_about |= ui::sidebar::show(
             ui,
             &mut self.page,
-            &mut self.dark,
             &mut self.collapsed,
             theme,
             self.alerts.unread(),
@@ -200,19 +209,6 @@ impl eframe::App for RustPulse {
             && let Some(report) = self.monitor.as_ref().and_then(Monitor::poll_daily)
         {
             self.daily.update(report);
-        }
-        if self.dark != old.1 {
-            ui.ctx().set_theme(if self.dark {
-                egui::Theme::Dark
-            } else {
-                egui::Theme::Light
-            });
-        }
-        #[cfg(windows)]
-        if (self.dark != old.1 || ui.ctx().cumulative_pass_nr() == 0)
-            && let Some(window) = _frame.winit_window()
-        {
-            Theme::new(self.dark).apply_title_bar(window);
         }
         let view_id = (
             self.page,
@@ -256,7 +252,7 @@ impl eframe::App for RustPulse {
                 !self.show_about,
             ),
         });
-        if old != (self.page, self.dark, self.collapsed) {
+        if old != (self.page, self.collapsed) {
             ui.ctx().request_repaint();
         }
         if let Some(ended) = self.processes.overlays(
