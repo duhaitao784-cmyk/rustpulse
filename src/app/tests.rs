@@ -5,6 +5,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Ve
 use egui_phosphor::regular as icons;
 use std::time::{Duration, Instant, SystemTime};
 
+mod network;
 mod performance;
 #[cfg(windows)]
 mod process_menu;
@@ -29,6 +30,7 @@ fn sample() -> Snapshot {
         write_bytes_sec: Some(0.0),
     };
     Snapshot {
+        network: crate::model::network::NetworkSnapshot::empty(),
         sample: Sample {
             at: Instant::now(),
             local_time: "09:25:10".to_owned(),

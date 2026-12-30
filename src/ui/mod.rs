@@ -117,6 +117,7 @@ pub fn about(ctx: &egui::Context, theme: Theme) -> bool {
                         ("界面框架", "egui + eframe"),
                         ("进程与性能", "sysinfo · 本机采集"),
                         ("系统信息", "本机硬件与系统版本"),
+                        ("网络连接", "TCP 与 UDP 端口查询"),
                     ] {
                         ui.label(RichText::new(label).size(14.0).color(theme.muted));
                         ui.label(RichText::new(value).size(15.0).color(theme.fg));

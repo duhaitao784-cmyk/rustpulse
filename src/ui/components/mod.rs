@@ -1,5 +1,7 @@
 mod metrics;
+mod search;
 pub use metrics::{Resource, chart, metric_cards};
+pub use search::search_box;
 
 use super::theme::{Theme, strong};
 use egui::{

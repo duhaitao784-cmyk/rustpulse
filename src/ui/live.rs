@@ -77,7 +77,7 @@ impl LiveView {
                 icons::PAUSE,
                 format!("实时 · {} 秒", INTERVAL.as_secs()),
                 theme.green,
-                "点击暂停进程和性能页的刷新，后台继续采集",
+                "点击暂停进程、性能和网络页的刷新，后台继续采集",
             )
         };
         let (glyph, label, color, tip) = status;

@@ -43,6 +43,7 @@ impl Collector {
         self.system.refresh_cpu_usage();
         self.system
             .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+        let network = super::network::sample();
         let count = self.system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
@@ -138,6 +139,7 @@ impl Collector {
             upload_mbps,
         };
         Ok(Snapshot {
+            network,
             sample: Sample {
                 at,
                 local_time,

@@ -1,6 +1,6 @@
 [package]
 name = "rustpulse"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 description = "A lightweight Windows task manager and system monitor built with Rust."
 
@@ -15,6 +15,8 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system", 
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_IO",

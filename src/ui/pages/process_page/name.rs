@@ -126,10 +126,11 @@ pub(super) fn draw(
     toggle
 }
 
-pub(super) fn process_icon(name: &str, t: Theme) -> (&'static str, egui::Color32) {
+pub(in crate::ui::pages) fn process_icon(name: &str, t: Theme) -> (&'static str, egui::Color32) {
     match name.to_ascii_lowercase().as_str() {
         "rustpulse.exe" | "rustpulse" => (icons::PULSE, t.accent),
         "chrome.exe" => (icons::GOOGLE_CHROME_LOGO, t.amber),
+        "java.exe" | "javaw.exe" => (icons::COFFEE, t.amber),
         "msedge.exe" | "msedgewebview2.exe" | "firefox.exe" => (icons::GLOBE, t.blue),
         "code.exe" | "codex.exe" | "rustc.exe" | "cargo.exe" => (icons::CODE, t.purple),
         "wechat.exe" | "weixin.exe" => (icons::WECHAT_LOGO, t.green),

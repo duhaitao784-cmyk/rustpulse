@@ -5,17 +5,17 @@ mod toolbar;
 mod tree;
 
 use super::Page;
-use crate::model::{Process, ProcessState};
+use crate::model::{Process, ProcessKey, ProcessState};
 use crate::ui::{
     LiveView,
-    components::{Resource, action, format_memory, icon, metric_cards, panel, row},
+    components::{Resource, action, format_memory, icon, metric_cards, panel, row, search_box},
     theme::{Theme, strong},
 };
 use controls::ProcessControls;
-use egui::{Align2, FontId, Frame, Key, Rect, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
+use egui::{Align2, FontId, Key, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 use list::{Column, ProcessList};
-use name::process_icon;
+pub(super) use name::process_icon;
 
 #[derive(Default)]
 pub struct ProcessPage {
@@ -34,14 +34,33 @@ impl ProcessPage {
         self.controls.is_open()
     }
 
-    pub fn overlays(&mut self, ui: &Ui, t: Theme, live: &LiveView, visible: bool) {
+    pub(super) fn data(&self) -> &[Process] {
+        &self.list.data
+    }
+
+    pub(super) fn open_owner(&mut self, key: ProcessKey, at: egui::Pos2, details: bool) {
+        if let Some(process) = self.list.data.iter().find(|p| p.key == key) {
+            self.controls.open(process, at, details);
+        }
+    }
+
+    pub fn overlays(
+        &mut self,
+        ui: &Ui,
+        t: Theme,
+        live: &LiveView,
+        visible: bool,
+    ) -> Option<ProcessKey> {
         if let Some(ended) = self.controls.show(ui, t, live, visible) {
+            let before = self.list.data.len();
             self.list.data.retain(|p| p.key != ended);
             if self.list.selected == Some(ended) {
                 self.list.selected = None;
             }
             self.list.rebuild();
+            return (self.list.data.len() != before).then_some(ended);
         }
+        None
     }
 
     pub fn show(
@@ -62,16 +81,17 @@ impl ProcessPage {
             ui.add_space(10.0);
             row(ui, 36.0)
         };
-        let previous_query = self.list.query.clone();
         let shortcuts = shortcuts && !self.controls.is_open();
-        self.search(ui, field, t, shortcuts);
-        if self.list.query != previous_query {
+        let id = ui.make_persistent_id("search");
+        let hint = if field.width() < 235.0 {
+            "名称或 PID"
+        } else {
+            "搜索进程名称或 PID"
+        };
+        if search_box(ui, field, t, &mut self.list.query, id, hint, shortcuts) {
             self.list.search_changed();
             self.reset_scroll = true;
-        } else if shortcuts
-            && self.list.tree_mode
-            && !ui.memory(|m| m.has_focus(ui.make_persistent_id("search")))
-        {
+        } else if shortcuts && self.list.tree_mode && !ui.memory(|m| m.has_focus(id)) {
             self.branch_shortcuts(ui);
         }
         // 窗口较低时优先保证搜索框、表头和列表同时可见。
@@ -86,81 +106,6 @@ impl ProcessPage {
         };
         self.table(ui, t, live);
         requested
-    }
-
-    fn search(&mut self, ui: &mut Ui, rect: Rect, t: Theme, shortcuts: bool) {
-        let id = ui.make_persistent_id("search");
-        if shortcuts && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::F)) {
-            ui.memory_mut(|m| m.request_focus(id));
-        }
-        if shortcuts
-            && !self.list.query.is_empty()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
-        {
-            self.list.query.clear();
-            ui.memory_mut(|m| m.surrender_focus(id));
-        }
-        let focused = ui.memory(|m| m.has_focus(id));
-        let border = if focused {
-            Stroke::new(1.0, t.accent)
-        } else {
-            t.border()
-        };
-        ui.painter()
-            .rect(rect, 9, t.panel, border, StrokeKind::Inside);
-        icon(
-            ui.painter(),
-            rect.left_center() + vec2(20.0, 0.0),
-            icons::MAGNIFYING_GLASS,
-            18.0,
-            t.muted,
-        );
-        let edit = Rect::from_min_max(rect.min + vec2(36.0, 0.0), rect.max - vec2(32.0, 0.0));
-        ui.place(
-            edit,
-            TextEdit::singleline(&mut self.list.query)
-                .id(id)
-                .frame(Frame::NONE.inner_margin(egui::Margin::symmetric(0, 9)))
-                .font(FontId::proportional(14.0))
-                .text_color(t.fg)
-                .min_size(edit.size())
-                .desired_width(edit.width())
-                .char_limit(128),
-        );
-        if self.list.query.is_empty() {
-            let hint = if rect.width() < 235.0 {
-                "名称或 PID"
-            } else {
-                "搜索进程名称或 PID"
-            };
-            ui.painter().text(
-                edit.left_center() + vec2(2.0, 0.0),
-                Align2::LEFT_CENTER,
-                hint,
-                FontId::proportional(14.0),
-                t.muted,
-            );
-        }
-        if self.list.query.is_empty() && !focused && rect.width() > 250.0 {
-            ui.painter().text(
-                rect.right_center() - vec2(12.0, 0.0),
-                Align2::RIGHT_CENTER,
-                "Ctrl+F",
-                FontId::monospace(11.0),
-                t.muted,
-            );
-        } else if !self.list.query.is_empty() {
-            let clear =
-                Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), vec2(28.0, 28.0));
-            icon(ui.painter(), clear.center(), icons::X, 16.0, t.muted);
-            if action(ui, clear, "clear")
-                .on_hover_text("清空搜索")
-                .clicked()
-            {
-                self.list.query.clear();
-                ui.memory_mut(|m| m.request_focus(id));
-            }
-        }
     }
 
     fn branch_shortcuts(&mut self, ui: &Ui) {
@@ -425,7 +370,7 @@ fn state_label(state: ProcessState, t: Theme) -> (&'static str, egui::Color32) {
     }
 }
 
-fn format_cpu(cpu: Option<f32>) -> String {
+pub(super) fn format_cpu(cpu: Option<f32>) -> String {
     match cpu {
         Some(v) if v > 0.0 && v < 0.1 => "<0.1%".into(),
         Some(v) => format!("{v:.1}%"),

@@ -1,3 +1,4 @@
+pub mod network;
 pub mod system;
 
 use std::time::{Instant, SystemTime};
@@ -84,4 +85,5 @@ pub struct Sample {
 pub struct Snapshot {
     pub sample: Sample,
     pub processes: Vec<Process>,
+    pub network: network::NetworkSnapshot,
 }

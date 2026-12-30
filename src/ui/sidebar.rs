@@ -35,8 +35,14 @@ pub fn show(ui: &mut Ui, logo: TextureId, page: &mut Page, dark: &mut bool, them
                 );
             }
 
+            // 最小窗口下给底部主题切换保留独立点击区域。
+            let (first, gap) = if area.height() < 378.0 {
+                (93.0, 45.0)
+            } else {
+                (115.0, 54.0)
+            };
             for (i, item) in Page::ALL.into_iter().enumerate() {
-                let center = pos2(area.center().x, area.top() + 115.0 + i as f32 * 54.0);
+                let center = pos2(area.center().x, area.top() + first + i as f32 * gap);
                 let rect = Rect::from_center_size(center, vec2(area.width() - 24.0, 44.0));
                 let selected = *page == item;
                 let response = action(ui, rect, item);
@@ -57,6 +63,7 @@ pub fn show(ui: &mut Ui, logo: TextureId, page: &mut Page, dark: &mut bool, them
                     Page::Processes => icons::LIST_BULLETS,
                     Page::Performance => icons::PULSE,
                     Page::System => icons::MONITOR,
+                    Page::Network => icons::NETWORK,
                 };
                 let at = if compact {
                     center
@@ -83,7 +90,7 @@ pub fn show(ui: &mut Ui, logo: TextureId, page: &mut Page, dark: &mut bool, them
                 response.on_hover_text(format!("{}  Ctrl+{}", item.title(), i + 1));
             }
 
-            if !compact && area.height() > 485.0 {
+            if !compact && area.height() > 550.0 {
                 let wave = Rect::from_min_size(
                     area.left_bottom() - vec2(0.0, 238.0),
                     vec2(area.width() - 1.0, 150.0),

@@ -1,7 +1,7 @@
 use crate::monitor::{Monitor, Reading};
 use crate::ui::{
     self,
-    pages::{Page, PerformancePage, ProcessPage, SystemPage},
+    pages::{NetworkPage, Page, PerformancePage, ProcessPage, SystemPage},
     theme::Theme,
 };
 
@@ -16,6 +16,7 @@ pub struct RustPulse {
     dark: bool,
     processes: ProcessPage,
     performance: PerformancePage,
+    network: NetworkPage,
     system: SystemPage,
     show_about: bool,
 }
@@ -46,6 +47,7 @@ impl RustPulse {
             dark: true,
             processes: ProcessPage::default(),
             performance: PerformancePage::default(),
+            network: NetworkPage::default(),
             system: SystemPage::default(),
             show_about: false,
         }
@@ -55,11 +57,14 @@ impl RustPulse {
         match result {
             Ok(snapshot) => {
                 self.live.push(snapshot.sample);
+                self.network.update(snapshot.network);
                 self.processes.update(snapshot.processes);
             }
             Err(message) => {
                 self.live.error = Some(message);
                 self.live.history.clear();
+                self.network
+                    .update(crate::model::network::NetworkSnapshot::empty());
                 self.processes.update(Vec::new());
             }
         }
@@ -67,7 +72,10 @@ impl RustPulse {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
-        for (page, key) in Page::ALL.into_iter().zip([Key::Num1, Key::Num2, Key::Num3]) {
+        for (page, key) in Page::ALL
+            .into_iter()
+            .zip([Key::Num1, Key::Num2, Key::Num3, Key::Num4])
+        {
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, key)) {
                 self.page = page;
             }
@@ -111,16 +119,25 @@ impl eframe::App for RustPulse {
             }
             Page::Performance => self.performance.show(ui, theme, &mut self.live),
             Page::System => self.system.show(ui, theme),
+            Page::Network => self.network.show(
+                ui,
+                theme,
+                &mut self.live,
+                &mut self.processes,
+                !self.show_about,
+            ),
         });
         if old != (self.page, self.dark) {
             ui.ctx().request_repaint();
         }
-        self.processes.overlays(
+        if let Some(ended) = self.processes.overlays(
             ui,
             theme,
             &self.live,
-            self.page == Page::Processes && !self.show_about,
-        );
+            matches!(self.page, Page::Processes | Page::Network) && !self.show_about,
+        ) {
+            self.network.remove_owner(ended.pid);
+        }
         if self.show_about && ui::about(ui.ctx(), theme) {
             self.show_about = false;
         }
