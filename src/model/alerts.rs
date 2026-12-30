@@ -1,0 +1,152 @@
+//! 规则和事件只保存检测所需的读数，不依赖进程列表的排序和筛选。
+use super::ProcessKey;
+use std::{
+    ops::RangeInclusive,
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rules {
+    pub cpu_enabled: bool,
+    pub cpu_percent: u8,
+    pub memory_enabled: bool,
+    pub memory_mib: u32,
+    pub seconds: u16,
+    pub desktop: bool,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            cpu_enabled: true,
+            cpu_percent: 50,
+            memory_enabled: true,
+            memory_mib: 2048,
+            seconds: 15,
+            desktop: true,
+        }
+    }
+}
+
+impl Rules {
+    pub const CPU_RANGE: RangeInclusive<u8> = 1..=100;
+    pub const MEMORY_RANGE: RangeInclusive<u32> = 1..=1_048_576;
+    pub const SECONDS_RANGE: RangeInclusive<u16> = 3..=600;
+
+    pub fn valid(self) -> bool {
+        Self::CPU_RANGE.contains(&self.cpu_percent)
+            && Self::MEMORY_RANGE.contains(&self.memory_mib)
+            && Self::SECONDS_RANGE.contains(&self.seconds)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Metric {
+    Cpu,
+    Memory,
+}
+
+impl Metric {
+    pub const ALL: [Self; 2] = [Self::Cpu, Self::Memory];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU",
+            Self::Memory => "内存",
+        }
+    }
+
+    /// CPU 采用整机百分比，内存采用 MiB。比较时不使用显示层的四舍五入值。
+    pub fn limit(self, rules: Rules) -> Option<f64> {
+        match self {
+            Self::Cpu => rules.cpu_enabled.then_some(f64::from(rules.cpu_percent)),
+            Self::Memory => rules.memory_enabled.then_some(f64::from(rules.memory_mib)),
+        }
+    }
+
+    pub fn display(self, value: f64) -> String {
+        match self {
+            Self::Cpu if value > 0.0 && value < 0.1 => "<0.1%".into(),
+            Self::Cpu => format!("{value:.1}%"),
+            Self::Memory if value >= 1024.0 => format!("{:.2} GiB", value / 1024.0),
+            Self::Memory => format!("{value:.1} MiB"),
+        }
+    }
+
+    pub fn threshold(self, value: f64) -> String {
+        match self {
+            Self::Cpu => format!("{value:.0}%"),
+            Self::Memory if value % 1024.0 == 0.0 => format!("{:.0} GiB", value / 1024.0),
+            Self::Memory => format!("{value:.0} MiB"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Active,
+    Recovered,
+    Exited,
+    Interrupted,
+    RuleChanged,
+}
+
+/// Windows 接受请求不代表用户看到了横幅。前台和关闭后台提醒时没有此回执。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotificationResult {
+    Submitted,
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub struct Alert {
+    pub id: u64,
+    pub key: ProcessKey,
+    pub name: Arc<str>,
+    pub metric: Metric,
+    pub limit: f64,
+    pub triggered: Instant,
+    pub time: String,
+    pub value: f64,
+    pub peak: f64,
+    pub duration: Duration,
+    pub status: Status,
+    // 同批提醒及其界面快照共享一份异步结果，避免通知线程持有检测器的锁。
+    pub notification: Arc<OnceLock<NotificationResult>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Leader {
+    pub name: String,
+    pub pid: u32,
+    pub value: f64,
+    pub duration: Option<Duration>,
+}
+
+#[derive(Default, Debug)]
+pub struct Report {
+    pub rules: Rules,
+    pub leaders: [Option<Leader>; 2],
+    pub events: Vec<Alert>,
+    pub at: Option<Instant>,
+    pub time: Option<String>,
+    pub error: Option<&'static str>,
+    pub last_id: u64,
+}
+
+/// 同一轮超标的多个进程合并通知。每一条完整记录仍然保留在提醒页。
+pub struct Notice {
+    pub first: Alert,
+    pub count: usize,
+}
+
+impl Notice {
+    pub fn complete(&self, submitted: bool) {
+        let _ = self.first.notification.set(if submitted {
+            NotificationResult::Submitted
+        } else {
+            NotificationResult::Failed
+        });
+    }
+}

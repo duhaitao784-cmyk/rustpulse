@@ -1,0 +1,259 @@
+use super::*;
+use crate::model::{
+    alerts::{Alert, Metric, Report, Rules, Status},
+    history::{Rankings, WINDOW},
+};
+
+fn memory_event(w: &mut Window) -> Alert {
+    let mut data = sample();
+    data.sample.local_time = "09:25:41".into();
+    data.processes[0].memory_bytes = Some(3 << 30);
+    data.sample.rankings = Rankings::capture(&data.processes);
+    let process = &data.processes[0];
+    let event = Alert {
+        id: 1,
+        key: process.key,
+        name: process.name.as_str().into(),
+        metric: Metric::Memory,
+        limit: 2048.0,
+        value: 3072.0,
+        peak: 3584.0,
+        duration: Duration::from_secs(15),
+        triggered: data.sample.at,
+        time: data.sample.local_time.clone(),
+        status: Status::Active,
+        notification: Default::default(),
+    };
+    w.app.update_data(Ok(data));
+    event
+}
+
+fn report(w: &mut Window, event: &Alert, elapsed: Duration) {
+    w.app.alerts.update(Report {
+        events: vec![event.clone()],
+        last_id: event.id,
+        at: Some(event.triggered + elapsed),
+        time: Some(event.time.clone()),
+        ..Default::default()
+    });
+    w.draw(vec![]);
+    w.draw(vec![]);
+}
+
+#[test]
+fn paused_view_gets_a_toast_and_review_opens_the_exact_memory_sample() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    let event = memory_event(&mut w);
+    let mut now = sample();
+    now.processes.remove(0);
+    w.app.update_data(Ok(now));
+    w.click("实时 · 1 秒");
+    report(&mut w, &event, Duration::from_secs(1));
+    assert!(w.app.live.paused);
+    assert_eq!(w.app.page, Page::Processes);
+    assert_eq!(w.app.alerts.unread(), 1);
+    assert!(w.visible("内存 持续高占用").is_some());
+    w.click("查看提醒");
+    assert_eq!(w.app.page, Page::Alerts);
+    assert_eq!(w.app.alerts.unread(), 0);
+    for label in [
+        "09:25:41",
+        "3.00 GiB",
+        "3.50 GiB",
+        "阈值 2 GiB",
+        "chrome.exe",
+    ] {
+        assert!(w.visible(label).is_some(), "{label}");
+    }
+    w.click("回溯");
+    w.draw(vec![]);
+    assert!(!w.app.live.paused);
+    assert!(w.app.performance.reviewing());
+    for label in ["性能回溯", "09:25:41", "内存 使用率", "chrome.exe"] {
+        assert!(w.visible(label).is_some(), "{label}");
+    }
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.app.performance.reviewing());
+}
+
+#[test]
+fn session_settings_apply_only_after_confirmation_and_cancel_preserves_them() {
+    for size in [crate::MIN_SIZE, crate::INITIAL_SIZE] {
+        let mut w = Window::open(size);
+        w.click(icons::BELL);
+        assert_eq!(w.app.page, Page::Alerts);
+        assert!(w.visible("暂无持续高占用提醒").is_some());
+        w.click("提醒设置");
+        w.draw(vec![]);
+        assert!(w.app.alerts.editing());
+        w.key(Key::Num1, Modifiers::CTRL);
+        assert_eq!(w.app.page, Page::Alerts);
+        w.click("CPU 占用");
+        w.click("512 MiB");
+        w.click("5 秒");
+        w.click("后台通知");
+        assert_eq!(w.app.alerts.report.rules, Rules::default());
+        w.click("仅本次应用");
+        assert!(!w.app.alerts.editing());
+        let expected = Rules {
+            cpu_enabled: false,
+            memory_mib: 512,
+            seconds: 5,
+            desktop: false,
+            ..Rules::default()
+        };
+        assert_eq!(w.app.alerts.report.rules, expected);
+        w.click("提醒设置");
+        w.draw(vec![]);
+        w.click("恢复默认");
+        w.click("取消");
+        assert_eq!(w.app.alerts.report.rules, expected);
+        w.click("提醒设置");
+        w.draw(vec![]);
+        w.click("恢复默认");
+        w.click("仅本次应用");
+        assert_eq!(w.app.alerts.report.rules, Rules::default());
+    }
+}
+
+#[test]
+fn dismissal_preserves_unread_and_filtering_keeps_expired_events_without_a_history_link() {
+    for size in [crate::MIN_SIZE, crate::INITIAL_SIZE] {
+        let mut w = Window::open(size);
+        let mut event = memory_event(&mut w);
+        report(&mut w, &event, Duration::ZERO);
+        w.click(icons::X);
+        report(&mut w, &event, Duration::from_secs(1));
+        assert_eq!(w.app.alerts.unread(), 1);
+        assert!(w.visible("查看提醒").is_none());
+        w.key(Key::Num5, Modifiers::CTRL);
+        assert_eq!(w.app.page, Page::Alerts);
+        assert_eq!(w.app.alerts.unread(), 0);
+        assert!(w.visible("阈值 2 GiB").is_some());
+        w.click("已结束");
+        assert!(w.visible("暂无已结束的提醒").is_some());
+        event.status = Status::Exited;
+        report(&mut w, &event, WINDOW);
+        assert!(w.visible("已退出").is_some());
+        assert!(w.visible("回溯").is_some());
+        report(&mut w, &event, WINDOW + Duration::from_millis(1));
+        assert!(w.visible("已过期").is_some());
+        assert!(w.visible("回溯").is_none());
+        w.click("持续中");
+        assert!(w.visible("已退出").is_none());
+        w.key(Key::Num1, Modifiers::CTRL);
+        event.id += 1;
+        event.status = Status::Active;
+        report(&mut w, &event, Duration::ZERO);
+        assert!(w.visible("查看提醒").is_some());
+        w.click("查看提醒");
+        assert!(w.visible("chrome.exe").is_some());
+        assert_eq!(w.app.alerts.unread(), 0);
+    }
+}
+
+#[test]
+fn a_delayed_reminder_distinguishes_recovery_from_an_ongoing_high_reading() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    let mut event = memory_event(&mut w);
+    report(&mut w, &event, Duration::ZERO);
+    assert!(w.visible("已恢复").is_none());
+    event.status = Status::Recovered;
+    report(&mut w, &event, Duration::from_secs(1));
+    assert!(w.visible("已恢复").is_some());
+    assert_eq!(w.app.alerts.unread(), 1);
+    w.click("查看提醒");
+    assert!(w.visible("已恢复").is_some());
+}
+
+#[test]
+fn invalid_input_cannot_apply_a_partial_rule_and_escape_discards_the_draft() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    w.key(Key::Num5, Modifiers::CTRL);
+    w.click("提醒设置");
+    w.draw(vec![]);
+    w.click("512 MiB");
+    w.click("50");
+    w.key(Key::A, Modifiers::CTRL);
+    w.draw(vec![Event::Text("101".into())]);
+    w.draw(vec![]);
+    assert!(w.visible("CPU 阈值请输入 1 至 100 的整数。").is_some());
+    w.click("仅本次应用");
+    assert!(w.app.alerts.editing());
+    assert_eq!(w.app.alerts.report.rules, Rules::default());
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.app.alerts.editing());
+    assert_eq!(w.app.alerts.report.rules, Rules::default());
+}
+
+#[test]
+fn a_modal_never_silently_consumes_the_alert_beneath_it() {
+    for page in [Page::Processes, Page::Alerts] {
+        let mut w = Window::open(crate::INITIAL_SIZE);
+        w.app.page = page;
+        w.draw(vec![]);
+        w.click("关于");
+        assert!(w.app.show_about);
+        let event = memory_event(&mut w);
+        report(&mut w, &event, Duration::ZERO);
+        assert_eq!(w.app.alerts.unread(), 1);
+        assert!(w.visible("查看提醒").is_none());
+        w.key(Key::Escape, Modifiers::NONE);
+        w.draw(vec![]);
+        if page == Page::Processes {
+            w.click("查看提醒");
+        }
+        assert_eq!(w.app.page, Page::Alerts);
+        assert_eq!(w.app.alerts.unread(), 0);
+        assert!(w.visible("3.00 GiB").is_some());
+    }
+}
+
+#[test]
+fn incoming_events_respect_filters_until_the_user_requests_the_latest_record() {
+    for filter in ["持续中", "已结束"] {
+        let mut w = Window::open(crate::INITIAL_SIZE);
+        let mut old = memory_event(&mut w);
+        old.status = Status::Exited;
+        report(&mut w, &old, Duration::ZERO);
+        w.key(Key::Num5, Modifiers::CTRL);
+        w.click(filter);
+        let new = Alert {
+            id: 2,
+            name: "new.exe".into(),
+            status: Status::Active,
+            key: ProcessKey {
+                pid: 3610,
+                ..old.key
+            },
+            ..old.clone()
+        };
+        w.app.alerts.update(Report {
+            events: vec![new, old],
+            last_id: 2,
+            ..Default::default()
+        });
+        w.draw(vec![]);
+        w.draw(vec![]);
+        if filter == "持续中" {
+            assert!(w.visible("chrome.exe").is_none());
+            assert!(w.visible("查看提醒").is_none());
+        } else {
+            assert!(w.visible("chrome.exe").is_some());
+            // 浮层会显示新进程的名字，表格仍只显示已结束的旧进程。
+            assert_eq!(
+                w.labels
+                    .iter()
+                    .filter(|(name, _)| name == "new.exe")
+                    .count(),
+                1
+            );
+            assert!(w.visible("new.exe").is_some());
+            assert_eq!(w.app.alerts.unread(), 1);
+            w.click("查看提醒");
+            assert!(w.visible("chrome.exe").is_some());
+        }
+        assert!(w.visible("new.exe").is_some());
+        assert_eq!(w.app.alerts.unread(), 0);
+    }
+}

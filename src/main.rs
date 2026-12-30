@@ -2,8 +2,10 @@
 
 mod actions;
 mod app;
+mod desktop;
 mod model;
 mod monitor;
+mod settings;
 mod ui;
 
 const ICON: &[u8] = include_bytes!("../assets/icons/rustpulse.png");
@@ -24,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eframe::run_native(
         "RustPulse",
         options,
-        Box::new(move |cc| Ok(Box::new(app::RustPulse::new(&cc.egui_ctx, icon)))),
+        Box::new(move |cc| Ok(Box::new(app::RustPulse::new(cc, icon)))),
     )?;
     Ok(())
 }

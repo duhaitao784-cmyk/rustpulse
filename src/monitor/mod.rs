@@ -1,9 +1,15 @@
+mod alerts;
 mod collector;
 mod memory;
 mod network;
 pub mod system;
 
-use crate::model::{Sample, Snapshot, history};
+use crate::model::{
+    Sample, Snapshot,
+    alerts::{Notice, Report, Rules},
+    history,
+};
+use alerts::Detector;
 use collector::Collector;
 use std::{
     collections::VecDeque,
@@ -43,13 +49,19 @@ impl Delivery {
 
 pub struct Monitor {
     pending: Arc<Mutex<Option<Delivery>>>,
+    detector: Arc<Mutex<Detector>>,
     stop: mpsc::Sender<()>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Monitor {
-    pub fn start(repaint: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+    pub fn start(
+        rules: Rules,
+        mut on_sample: impl FnMut(Option<Notice>) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let pending = Arc::new(Mutex::new(None::<Delivery>));
+        let detector = Arc::new(Mutex::new(Detector::new(rules)));
+        let alerts = Arc::clone(&detector);
         let slot = Arc::clone(&pending);
         let (stop, receiver) = mpsc::channel();
         let worker = thread::Builder::new()
@@ -65,6 +77,8 @@ impl Monitor {
                     if reading.is_err() {
                         collector = None;
                     }
+                    // 检测必须先于快照合并。慢帧和暂停刷新都不能跳过中间的低读数。
+                    let notice = alerts.lock().ok().and_then(|mut d| d.observe(&reading));
                     if let Ok(mut slot) = slot.lock() {
                         if let Some(batch) = slot.as_mut() {
                             batch.replace(reading);
@@ -72,7 +86,7 @@ impl Monitor {
                             *slot = Some(Delivery::new(reading));
                         }
                     }
-                    repaint();
+                    on_sample(notice);
                     // Windows 首次初始化性能计数器可能较慢，避免紧接着采一次过短的间隔。
                     let wait = deadline
                         .saturating_duration_since(Instant::now())
@@ -84,9 +98,24 @@ impl Monitor {
             })?;
         Ok(Self {
             pending,
+            detector,
             stop,
             worker: Some(worker),
         })
+    }
+
+    pub fn configure_alerts(&self, rules: Rules) {
+        if let Ok(mut detector) = self.detector.lock() {
+            detector.configure(rules);
+        }
+    }
+
+    pub fn poll_alerts(&self) -> Option<Report> {
+        let mut detector = self.detector.try_lock().ok()?;
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            detector.observe(&Err("采集线程已停止，请重启 RustPulse"));
+        }
+        detector.take_report()
     }
 
     pub fn poll(&self) -> Option<Delivery> {
@@ -146,7 +175,7 @@ mod tests {
     #[test]
     fn slow_consumer_receives_the_latest_snapshot_and_drop_stops_the_worker() {
         let (ready, updates) = mpsc::channel();
-        let monitor = Monitor::start(move || {
+        let monitor = Monitor::start(Rules::default(), move |_| {
             let _ = ready.send(());
         })
         .unwrap();

@@ -1,7 +1,7 @@
 use crate::monitor::{Monitor, Reading};
 use crate::ui::{
     self,
-    pages::{NetworkPage, Page, PerformancePage, ProcessPage, SystemPage},
+    pages::{AlertsPage, NetworkPage, Page, PerformancePage, ProcessPage, SystemPage},
     theme::Theme,
 };
 
@@ -18,16 +18,23 @@ pub struct RustPulse {
     performance: PerformancePage,
     network: NetworkPage,
     system: SystemPage,
+    alerts: AlertsPage,
     show_about: bool,
 }
 
 impl RustPulse {
-    pub fn new(ctx: &egui::Context, icon: egui::IconData) -> Self {
-        let mut app = Self::init(ctx, icon);
-        let ctx = ctx.clone();
-        match Monitor::start(move || ctx.request_repaint()) {
+    pub fn new(cc: &eframe::CreationContext<'_>, icon: egui::IconData) -> Self {
+        let mut app = Self::init(&cc.egui_ctx, icon);
+        match crate::settings::load() {
+            Ok(rules) => app.alerts.report.rules = rules,
+            Err(_) => app.alerts.issue = Some("无法读取提醒设置，已使用默认规则"),
+        }
+        match Monitor::start(app.alerts.report.rules, crate::desktop::sample_handler(cc)) {
             Ok(monitor) => app.monitor = Some(monitor),
-            Err(_) => app.live.error = Some("无法启动采集线程，请重启 RustPulse"),
+            Err(_) => {
+                app.live.error = Some("无法启动采集线程，请重启 RustPulse");
+                app.alerts.report.error = app.live.error;
+            }
         }
         app
     }
@@ -49,7 +56,35 @@ impl RustPulse {
             performance: PerformancePage::default(),
             network: NetworkPage::default(),
             system: SystemPage::default(),
+            alerts: AlertsPage::default(),
             show_about: false,
+        }
+    }
+
+    fn poll_data(&mut self) {
+        if !self.live.paused
+            && let Some(delivery) = self.monitor.as_ref().and_then(Monitor::poll)
+        {
+            for sample in delivery.earlier {
+                self.live.push(sample);
+            }
+            self.update_data(delivery.latest);
+        }
+    }
+
+    fn review_alert(&mut self, metric: crate::model::alerts::Metric, at: std::time::Instant) {
+        self.live.paused = false;
+        self.poll_data();
+        if self
+            .live
+            .history
+            .binary_search_by_key(&at, |sample| sample.at)
+            .is_ok()
+        {
+            self.performance.review_alert(metric, at);
+            self.page = Page::Performance;
+        } else {
+            self.alerts.issue = Some("此时刻的曲线已不可用，提醒记录仍可查看");
         }
     }
 
@@ -72,9 +107,10 @@ impl RustPulse {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
-        for (page, key) in Page::ALL
-            .into_iter()
-            .zip([Key::Num1, Key::Num2, Key::Num3, Key::Num4])
+        for (page, key) in
+            Page::ALL
+                .into_iter()
+                .zip([Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5])
         {
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, key)) {
                 self.page = page;
@@ -85,24 +121,30 @@ impl RustPulse {
 
 impl eframe::App for RustPulse {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if !self.live.paused
-            && let Some(monitor) = &self.monitor
-        {
+        self.poll_data();
+        if let Some(monitor) = &self.monitor {
             ui.ctx().request_repaint_after(crate::monitor::INTERVAL * 3);
-            if let Some(delivery) = monitor.poll() {
-                for sample in delivery.earlier {
-                    self.live.push(sample);
-                }
-                self.update_data(delivery.latest);
+            if let Some(report) = monitor.poll_alerts() {
+                self.alerts.update(report);
             }
         }
-        if !self.show_about && !self.processes.blocks_shortcuts() {
+        let old = (self.page, self.dark);
+        if !self.show_about && !self.processes.blocks_shortcuts() && !self.alerts.editing() {
             self.shortcuts(ui.ctx());
         }
         let theme = Theme::new(self.dark);
         self.show_about |= ui::status_bar(ui, theme);
-        let old = (self.page, self.dark);
-        ui::sidebar::show(ui, self.logo.id(), &mut self.page, &mut self.dark, theme);
+        ui::sidebar::show(
+            ui,
+            self.logo.id(),
+            &mut self.page,
+            &mut self.dark,
+            theme,
+            self.alerts.unread(),
+        );
+        if old.0 != Page::Alerts && self.page == Page::Alerts && self.alerts.unread() > 0 {
+            self.alerts.reveal_latest();
+        }
         if self.dark != old.1 {
             ui.ctx().set_theme(if self.dark {
                 egui::Theme::Dark
@@ -128,6 +170,14 @@ impl eframe::App for RustPulse {
                 .performance
                 .show(ui, theme, &mut self.live, !self.show_about),
             Page::System => self.system.show(ui, theme),
+            Page::Alerts => {
+                if let Some((metric, at)) =
+                    self.alerts
+                        .show(ui, theme, self.live.paused, !self.show_about)
+                {
+                    self.review_alert(metric, at);
+                }
+            }
             Page::Network => self.network.show(
                 ui,
                 theme,
@@ -149,6 +199,22 @@ impl eframe::App for RustPulse {
         }
         if self.show_about && ui::about(ui.ctx(), theme) {
             self.show_about = false;
+        }
+        if let Some((rules, save)) = self.alerts.settings(ui.ctx(), theme) {
+            self.alerts.issue = (save && crate::settings::save(rules).is_err())
+                .then_some("设置保存失败，新规则仅在本次运行中生效");
+            self.alerts.report.rules = rules;
+            if let Some(monitor) = &self.monitor {
+                monitor.configure_alerts(rules);
+            }
+        }
+        if !self.show_about
+            && !self.alerts.editing()
+            && !self.processes.blocks_shortcuts()
+            && self.alerts.toast(ui.ctx(), theme)
+        {
+            self.alerts.reveal_latest();
+            self.page = Page::Alerts;
         }
     }
 }

@@ -7,7 +7,14 @@ use super::{
 use egui::{Align2, Color32, FontId, Frame, Rect, TextureId, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 
-pub fn show(ui: &mut Ui, logo: TextureId, page: &mut Page, dark: &mut bool, theme: Theme) {
+pub fn show(
+    ui: &mut Ui,
+    logo: TextureId,
+    page: &mut Page,
+    dark: &mut bool,
+    theme: Theme,
+    unread: u64,
+) {
     let compact = ui.available_width() < 850.0;
     egui::Panel::left("sidebar")
         .exact_size(if compact { 68.0 } else { 204.0 })
@@ -36,14 +43,16 @@ pub fn show(ui: &mut Ui, logo: TextureId, page: &mut Page, dark: &mut bool, them
             }
 
             // 最小窗口下给底部主题切换保留独立点击区域。
-            let (first, gap) = if area.height() < 378.0 {
-                (93.0, 45.0)
+            let (first, gap, height) = if area.height() < 376.0 {
+                (85.0, 37.0, 35.0)
+            } else if area.height() < 426.0 {
+                (100.0, 47.0, 42.0)
             } else {
-                (115.0, 54.0)
+                (115.0, 54.0, 44.0)
             };
             for (i, item) in Page::ALL.into_iter().enumerate() {
                 let center = pos2(area.center().x, area.top() + first + i as f32 * gap);
-                let rect = Rect::from_center_size(center, vec2(area.width() - 24.0, 44.0));
+                let rect = Rect::from_center_size(center, vec2(area.width() - 24.0, height));
                 let selected = *page == item;
                 let response = action(ui, rect, item);
                 let hovered = response.hovered() || response.has_focus();
@@ -64,6 +73,7 @@ pub fn show(ui: &mut Ui, logo: TextureId, page: &mut Page, dark: &mut bool, them
                     Page::Performance => icons::PULSE,
                     Page::System => icons::MONITOR,
                     Page::Network => icons::NETWORK,
+                    Page::Alerts => icons::BELL,
                 };
                 let at = if compact {
                     center
@@ -71,6 +81,30 @@ pub fn show(ui: &mut Ui, logo: TextureId, page: &mut Page, dark: &mut bool, them
                     rect.left_center() + vec2(26.0, 0.0)
                 };
                 icon(p, at, symbol, 22.0, color);
+                if item == Page::Alerts && unread > 0 {
+                    if compact {
+                        p.circle_filled(at + vec2(10.0, -9.0), 4.0, theme.accent);
+                    } else {
+                        let badge = rect.right_center() - vec2(24.0, 0.0);
+                        let count = if unread > 99 {
+                            "99+".to_owned()
+                        } else {
+                            unread.to_string()
+                        };
+                        p.rect_filled(
+                            Rect::from_center_size(badge, vec2(31.0, 21.0)),
+                            10,
+                            theme.accent.gamma_multiply(0.16),
+                        );
+                        p.text(
+                            badge,
+                            Align2::CENTER_CENTER,
+                            count,
+                            strong(12.0),
+                            theme.accent,
+                        );
+                    }
+                }
                 if !compact {
                     p.text(
                         at + vec2(24.0, 0.0),
@@ -90,7 +124,7 @@ pub fn show(ui: &mut Ui, logo: TextureId, page: &mut Page, dark: &mut bool, them
                 response.on_hover_text(format!("{}  Ctrl+{}", item.title(), i + 1));
             }
 
-            if !compact && area.height() > 550.0 {
+            if !compact && area.height() > 600.0 {
                 let wave = Rect::from_min_size(
                     area.left_bottom() - vec2(0.0, 238.0),
                     vec2(area.width() - 1.0, 150.0),

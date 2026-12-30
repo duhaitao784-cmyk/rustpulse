@@ -1,8 +1,12 @@
+pub mod alerts;
 pub mod history;
 pub mod network;
 pub mod system;
 
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+/// 曲线和持续占用检测采用同一个漏采边界。
+pub const MAX_SAMPLE_GAP: Duration = Duration::from_millis(1800);
 
 /// PID 可能被系统重新分配。选中行与采样基线都要绑定到同一次启动。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -2,7 +2,7 @@
 
 RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysinfo` 和 Windows API 在后台每秒采集一次本机进程、资源和网络连接数据，用 `egui` 和 `eframe` 显示桌面窗口。
 
-**四个页面均使用本机数据。** 可以通过本地端口号找到所属进程、查看详情、定位可执行文件，也可以在确认后强制结束单个进程。采样和设备配置只保留在本机内存中，关闭窗口后清除。
+**五个页面均使用本机数据。** 可以通过端口找到进程、查看详情、定位文件，或在确认后结束单个进程。进程持续占用过高的 CPU 或内存时，RustPulse 会自动提醒。采样、设备信息和提醒记录只保留在本机内存中，关闭窗口后清除。
 
 | 页面 | 快捷键 | 可以尝试的操作 |
 | --- | --- | --- |
@@ -10,6 +10,7 @@ RustPulse 是一个用 Rust 开发的 Windows 任务管理器。它使用 `sysin
 | 性能监控 | `Ctrl+2` | 查看各逻辑处理器负载、内存详情、磁盘读写和网络上下行曲线。点击主图回溯最近 10 分钟内的 CPU 和内存进程排行。 |
 | 系统信息 | `Ctrl+3` | 查看设备型号、硬件配置、Windows 版本、上次启动时间和系统运行时间。点击「刷新配置」重新读取本机信息。 |
 | 网络连接 | `Ctrl+4` | 按 `Ctrl+F` 输入本地端口号查询进程，或按远端端口、PID、进程名、IP 地址筛选 TCP 和 UDP 记录。 |
+| 资源提醒 | `Ctrl+5` | 查看当前单进程最高占用，调整阈值和持续时间，筛选提醒记录，点击「回溯」查看触发时刻的性能曲线与进程排行。 |
 
 默认打开进程管理页。点击顶部资源卡片可进入对应的性能图表，返回时保留搜索和排序。点击标题旁的「实时 · 1 秒」可同时暂停进程、性能和网络连接三个页面的刷新，再点「已暂停」就能看到最新数据。暂停期间后台仍在采集，恢复后会补齐最近 10 分钟内的性能记录。进程和网络连接列表只刷新到最新一帧。
 
@@ -81,6 +82,18 @@ RustPulse 会重新核对进程的创建时间，避免 PID 被复用时误操�
 
 RustPulse 只读取 Windows 的 [TCP 连接表](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable) 和 [UDP 端点表](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedudptable)，不会主动连接目标地址或尝试绑定端口。短时连接可能在两次采样之间消失。没有匹配记录表示本轮未查到，不能保证应用一定能绑定该端口。
 
+## 资源提醒
+
+RustPulse 启动后会自动检测每个能核实身份且有有效读数的进程。默认情况下，**单个进程占用整机 CPU 达到 50%，或内存工作集达到 2 GiB，任一项连续达到 15 秒**就会触发对应的提醒。CPU 和内存分开计时。短暂尖峰不会触发提醒，持续超标期间同一项只提醒一次。恢复到阈值以下后再次超标会重新计时。提醒不会自动结束进程。
+
+- **收到提醒** 在其他页面能看到右下角的提示，点击「查看提醒」打开记录。收起提示后，侧栏铃铛仍会标出未读提醒。同一轮的多条提醒会合并通知，应用内逐条记录。
+- **后台通知** 窗口在后台或最小化时，RustPulse 还会请求 [Windows 系统通知](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw)并[闪烁任务栏图标](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-flashwindowex)。将鼠标移到记录上，可以查看这次后台通知请求是否提交成功。Windows 的通知设置和勿扰模式会影响横幅显示。
+- **调整规则** 按 `Ctrl+5`，点击「提醒设置」。可以单独开关 CPU、内存或后台通知，设置 CPU 百分比、内存大小（MiB）和持续时间（3 至 600 秒）。选择「仅本次应用」可临时试用，选择「保存并应用」才会把规则写入 `%LOCALAPPDATA%\RustPulse\alerts.ini`。修改某一项阈值只会让该项重新计时。点击「恢复默认」后还需应用才会生效。
+- **查看记录** 每条记录显示进程名、PID、触发时刻、触发值、阈值、峰值、持续时间和状态。窄窗口下可悬停查看详情。可以筛选持续中或已结束的提醒，保留所有进行中的提醒和最近 100 条已结束的提醒。点击最近 10 分钟内的「回溯」可查看触发时刻的整机曲线和两张前五名榜单。即使进程未进前五名，提醒中也会保留它的读数。
+- **暂停和退出** 暂停列表刷新时，检测和提醒仍会继续，点击「回溯」会恢复刷新。漏采、读数无效、进程退出或 PID 被复用都会中断原来的计时，避免把间隔前后的数据拼在一起。退出 RustPulse 后检测随之停止。
+
+想试用提醒，可以把内存阈值设为略低于当前「内存最高占用」的值，选择「5 秒」和「仅本次应用」，再切到进程页等待。试完后可恢复默认规则或重新启动程序。
+
 ## 如何理解进程读数
 
 - **CPU** 按整机算力折算。例如，8 个逻辑处理器中占满 1 个的进程约为 12.5%。首次采样或新进程出现时，需要等到下一次采样才能计算 CPU 和 I/O 速率。
@@ -104,6 +117,8 @@ cargo run --locked
 - [src/app.rs](src/app.rs) 实现 `eframe::App`，协调页面状态、导航和快捷键。
 - [src/model.rs](src/model.rs) 定义进程标识、资源指标和采样快照。
 - [src/model/history.rs](src/model/history.rs) 分别选出 CPU 和内存占用前 5 名，并按单调时钟淘汰过期记录。
+- [src/model/alerts.rs](src/model/alerts.rs) 定义规则和记录。[src/monitor/alerts.rs](src/monitor/alerts.rs) 在合并采样之前，按进程实例和资源检测连续超标、恢复和退出。
+- [src/desktop/win.rs](src/desktop/win.rs) 在独立线程发送 Windows 后台提醒。[src/settings.rs](src/settings.rs) 读取、校验和保存提醒规则。
 - [src/monitor/](src/monitor/) 负责后台线程、进程枚举、速率计算和采样交付。窗口来不及刷新时，后台仅保留一份完整快照和最近 10 分钟的性能记录。
 - [src/model/network.rs](src/model/network.rs) 定义网络连接和状态。[src/monitor/network/win.rs](src/monitor/network/win.rs) 读取 Windows 的 IPv4、IPv6 连接表和所属 PID。
 - [src/model/system.rs](src/model/system.rs) 定义设备配置。[src/monitor/system.rs](src/monitor/system.rs) 按需采集系统信息，[Windows 实现](src/monitor/system/win.rs) 补充系统版本、内存、DXGI 显卡和系统盘信息。
@@ -113,7 +128,8 @@ cargo run --locked
 - [src/ui/pages/performance_page/](src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
 - [src/ui/pages/performance_page/review.rs](src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。
 - [src/ui/](src/ui/) 负责侧栏、主题、状态栏及关于弹窗，图标使用 [Phosphor Icons](assets/icons/PHOSPHOR-LICENSE.txt)。
-- [src/ui/pages/](src/ui/pages/) 分别管理四个页面，[src/ui/components/](src/ui/components/) 提供搜索框、资源卡片和图表等共用组件。
+- [src/ui/pages/](src/ui/pages/) 分别管理五个页面，[src/ui/components/](src/ui/components/) 提供搜索框、资源卡片和图表等共用组件。
+- [src/ui/pages/alerts_page.rs](src/ui/pages/alerts_page.rs) 展示最高占用和计时状态，[alerts_page/](src/ui/pages/alerts_page/) 管理提醒记录、应用内提示及设置弹窗。
 - [src/ui/pages/network_page/](src/ui/pages/network_page/) 负责将连接关联到同一轮采样的进程，处理查询、筛选、排序、连接列表与详情面板。
 - [src/ui/pages/system_page.rs](src/ui/pages/system_page.rs) 管理配置刷新、设备摘要和运行时间，[details.rs](src/ui/pages/system_page/details.rs) 绘制硬件和操作系统详情。
 - [src/ui/live.rs](src/ui/live.rs) 管理刷新状态、最近 10 分钟的资源采样和按时间查找采样点。

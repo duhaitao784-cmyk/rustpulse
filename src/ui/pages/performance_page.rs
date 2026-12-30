@@ -44,6 +44,15 @@ impl PerformancePage {
         self.review.is_some()
     }
 
+    pub fn review_alert(&mut self, metric: crate::model::alerts::Metric, at: Instant) {
+        use crate::model::alerts::Metric;
+        self.select(match metric {
+            Metric::Cpu => Resource::Cpu,
+            Metric::Memory => Resource::Memory,
+        });
+        self.review = Some(Review::new(at, self.selected, None));
+    }
+
     fn open_review(&mut self, ui: &Ui, at: Instant) {
         self.review = Some(Review::new(at, self.selected, self.processor));
         ui.ctx().request_repaint();

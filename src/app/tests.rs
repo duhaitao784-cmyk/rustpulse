@@ -5,6 +5,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Ve
 use egui_phosphor::regular as icons;
 use std::time::{Duration, Instant, SystemTime};
 
+mod alerts;
 mod history;
 mod network;
 mod performance;

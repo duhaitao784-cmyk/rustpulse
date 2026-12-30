@@ -11,7 +11,7 @@ use egui_phosphor::regular as icons;
 use std::{collections::VecDeque, time::Instant};
 
 /// 相邻读数超过这个间隔时断开曲线，也不将中间的空档吸附到任一端。
-pub(super) const MAX_GAP_SECONDS: f32 = 1.8;
+pub(super) const MAX_GAP_SECONDS: f32 = crate::model::MAX_SAMPLE_GAP.as_secs_f32();
 
 #[derive(Default)]
 pub struct LiveView {
