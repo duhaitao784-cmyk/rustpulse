@@ -1,7 +1,7 @@
 use super::plot::{self, Plot, Series, reading};
 use crate::ui::{
     LiveView,
-    components::{Resource, icon},
+    components::{Resource, icon_tile},
     theme::{Theme, strong},
 };
 use egui::{Align2, FontId, Rect, Ui, pos2, vec2};
@@ -36,6 +36,7 @@ pub(super) fn show(
     let wide = card.width() >= 640.0;
     let top = card.top() + 62.0;
     let height = (card.bottom() - top) / 2.0;
+    let spacing = (height / 184.0).min(1.0);
     let padding = card.left() + 22.0..=card.right() - 22.0;
     p.hline(padding.clone(), top, t.border());
     p.hline(padding, top + height, t.border());
@@ -50,13 +51,11 @@ pub(super) fn show(
         let origin = pos2(card.left() + 22.0, top + i as f32 * height);
         let center = origin + vec2(0.0, height / 2.0);
         let at = if wide {
-            center + vec2(0.0, -62.0)
+            center + vec2(0.0, -62.0 * spacing)
         } else {
             origin + vec2(0.0, 27.0)
         };
-        let badge = Rect::from_center_size(at + vec2(14.0, 0.0), vec2(28.0, 28.0));
-        p.rect_filled(badge, 7, color.gamma_multiply(0.14));
-        icon(p, badge.center(), glyph, 18.0, color);
+        icon_tile(p, at + vec2(14.0, 0.0), glyph, 28.0, color);
         p.text(
             at + vec2(38.0, 0.0),
             Align2::LEFT_CENTER,
@@ -67,7 +66,7 @@ pub(super) fn show(
         let current = reading(resource, data[i].current);
         if wide {
             p.text(
-                center - vec2(0.0, 17.0),
+                center - vec2(0.0, 17.0 * spacing),
                 Align2::LEFT_CENTER,
                 current,
                 strong(24.0),
@@ -93,7 +92,7 @@ pub(super) fn show(
         {
             let value = reading(resource, value);
             if wide {
-                let start = center + vec2(0.0, 30.0 + 28.0 * n as f32);
+                let start = center + vec2(0.0, (30.0 + 28.0 * n as f32) * spacing);
                 p.text(
                     start,
                     Align2::LEFT_CENTER,

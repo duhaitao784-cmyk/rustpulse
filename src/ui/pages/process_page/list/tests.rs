@@ -38,6 +38,41 @@ fn rows(list: &ProcessList) -> Vec<(u32, usize)> {
 }
 
 #[test]
+fn comparison_bars_use_complete_readings_and_keep_their_scale_when_filtered() {
+    let mut parent = process(1, 0, 1);
+    parent.cpu_percent = Some(8.0);
+    parent.memory_bytes = Some(32);
+    let mut child = process(2, 1, 2);
+    child.memory_bytes = Some(32);
+    let mut other = process(3, 0, 3);
+    other.cpu_percent = Some(2.0);
+    other.memory_bytes = Some(16);
+    let mut list = tree(vec![parent, child, other]);
+    let fraction =
+        |list: &ProcessList, column, i: usize| list.scale.fraction(column, &list.usage[i]);
+    // 父进程组缺少子进程的 CPU 读数，内存却是完整的。
+    assert_eq!(fraction(&list, Column::Cpu, 0), None);
+    assert_eq!(fraction(&list, Column::Cpu, 1), None);
+    assert_eq!(fraction(&list, Column::Cpu, 2), Some(1.0));
+    assert_eq!(fraction(&list, Column::Memory, 0), Some(1.0));
+    assert_eq!(fraction(&list, Column::Memory, 2), Some(0.25));
+    list.data[1].cpu_percent = Some(0.0);
+    list.fold_all(true);
+    assert_eq!(fraction(&list, Column::Cpu, 0), Some(1.0));
+    assert_eq!(fraction(&list, Column::Cpu, 1), None);
+    list.query = "p3".into();
+    list.search_changed();
+    assert_eq!(list.visible.len(), 1);
+    assert_eq!(fraction(&list, Column::Cpu, 2), Some(0.25));
+    assert_eq!(fraction(&list, Column::Memory, 2), Some(0.25));
+    list.grouped = false;
+    list.rebuild();
+    assert_eq!(fraction(&list, Column::Memory, 2), Some(0.5));
+    list.update(Vec::new());
+    assert!(list.usage.is_empty());
+}
+
+#[test]
 fn subtree_totals_keep_independent_coverage_and_leave_the_snapshot_untouched() {
     let mut root = process(1, 0, 1);
     root.cpu_percent = Some(2.5);

@@ -61,7 +61,7 @@ impl SystemPage {
             ui.ctx().request_repaint();
         }
         let short = ui.available_height() < 460.0;
-        ui.add_space(if short { 8.0 } else { 20.0 });
+        ui.add_space(if short { 8.0 } else { 16.0 });
         let Some(info) = &self.info else {
             let rect = row(ui, 142.0);
             panel(ui.painter(), rect, t);
@@ -79,7 +79,7 @@ impl SystemPage {
             return;
         };
         banner(ui, t, info, system::uptime(), short);
-        ui.add_space(if short { 8.0 } else { 18.0 });
+        ui.add_space(if short { 8.0 } else { 16.0 });
         details::show(ui, t, info);
     }
 
@@ -143,9 +143,10 @@ fn format_uptime(seconds: Option<u64>) -> String {
 fn banner(ui: &mut Ui, t: Theme, info: &SystemInfo, uptime: Option<u64>, short: bool) {
     // 在小窗口里左右并排显示设备和运行时间，首屏仍能看到处理器信息。
     let compact = short || ui.available_width() < 665.0;
-    let banner = row(ui, if compact { 80.0 } else { 142.0 });
+    let banner = row(ui, if compact { 80.0 } else { 112.0 });
     let p = ui.painter();
     panel(p, banner, t);
+    p.rect_filled(banner.shrink(1.0), 11, t.symbol.gamma_multiply(0.035));
     let divider = banner.right() - if compact { 168.0 } else { 248.0 };
     let inset = if compact { 13.0 } else { 24.0 };
     p.vline(
@@ -154,7 +155,7 @@ fn banner(ui: &mut Ui, t: Theme, info: &SystemInfo, uptime: Option<u64>, short: 
         t.border(),
     );
     let center = banner.left_center() + vec2(if compact { 34.0 } else { 58.0 }, 0.0);
-    Symbol::Device.draw(p, center, if compact { 39.0 } else { 68.0 }, t);
+    Symbol::Device.draw(p, center, if compact { 39.0 } else { 60.0 }, t);
     let start = center.x + if compact { 31.0 } else { 55.0 };
     let end = divider - if compact { 12.0 } else { 22.0 };
     for (i, value) in [info.host.as_deref(), info.device.as_deref()]

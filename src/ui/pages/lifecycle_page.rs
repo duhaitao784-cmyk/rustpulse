@@ -263,7 +263,7 @@ impl LifecyclePage {
         } else if ui.available_width() < 625.0 {
             66.0
         } else {
-            82.0
+            74.0
         };
         let strip = Overview::new(ui, t, Filter::ALL.len(), 1, height);
         let mut changed = false;

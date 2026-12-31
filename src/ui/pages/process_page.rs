@@ -24,6 +24,9 @@ pub struct ProcessPage {
     list: ProcessList,
     controls: ProcessControls,
     reset_scroll: bool,
+    dense: bool,
+    row_height: f32,
+    top_row: f32,
 }
 
 impl ProcessPage {
@@ -93,14 +96,20 @@ impl ProcessPage {
         if search_box(ui, field, t, &mut self.list.query, id, hint, shortcuts) {
             self.list.search_changed();
             self.reset_scroll = true;
-        } else if shortcuts && self.list.tree_mode && !ui.memory(|m| m.has_focus(id)) {
-            self.branch_shortcuts(ui);
+        } else if shortcuts && !ui.memory(|m| m.has_focus(id)) {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::H)) {
+                if let Some(row) = self.list.selected_row() {
+                    self.open_row_history(ui, row);
+                }
+            } else if self.list.tree_mode {
+                self.branch_shortcuts(ui);
+            }
         }
         // 窗口较低时优先保证搜索框、表头和列表同时可见。
-        let requested = if ui.available_height() >= 420.0 {
-            ui.add_space(18.0);
+        let requested = if ui.available_height() >= 350.0 {
+            ui.add_space(14.0);
             let card = metric_cards(ui, t, live, None);
-            ui.add_space(12.0);
+            ui.add_space(8.0);
             card
         } else {
             ui.add_space(12.0);
@@ -108,6 +117,14 @@ impl ProcessPage {
         };
         self.table(ui, t, live);
         requested
+    }
+
+    fn open_row_history(&mut self, ui: &Ui, row: tree::Row) {
+        self.controls.open_history(
+            &self.list.data[row.index],
+            self.list.usage[row.index].members > 1,
+        );
+        ui.ctx().request_repaint();
     }
 
     fn branch_shortcuts(&mut self, ui: &Ui) {
@@ -153,12 +170,7 @@ impl ProcessPage {
             let click = action(ui, cell, ("sort", column));
             let click = if self.list.tree_mode {
                 let mut tip = format!("{}\n仅对同级进程排序", column.tip());
-                if self.list.grouped
-                    && matches!(
-                        column,
-                        Column::Cpu | Column::Memory | Column::Read | Column::Write
-                    )
-                {
+                if self.list.grouped && column.is_metric() {
                     tip.push_str("，按整组占用比较\n* 仅汇总有读数的成员，— 表示整组暂无读数");
                     if column == Column::Memory {
                         tip.push_str("\n工作集相加可能重复计算共享内存");
@@ -176,21 +188,28 @@ impl ProcessPage {
             } else {
                 t.muted
             };
-            let anchor = if column == Column::Name {
-                Align2::LEFT_CENTER
+            let (at, anchor) = if column == Column::Name {
+                (cell.left_center() + vec2(17.0, 0.0), Align2::LEFT_CENTER)
+            } else if column.is_metric() {
+                (
+                    cell.right_center() - vec2(metric_inset(cell, head), 0.0),
+                    Align2::RIGHT_CENTER,
+                )
             } else {
-                Align2::CENTER_CENTER
-            };
-            let at = if column == Column::Name {
-                cell.left_center() + vec2(17.0, 0.0)
-            } else {
-                cell.center() - vec2(if active { 8.0 } else { 0.0 }, 0.0)
+                (
+                    cell.center() - vec2(if active { 8.0 } else { 0.0 }, 0.0),
+                    Align2::CENTER_CENTER,
+                )
             };
             let label = p.text(at, anchor, column.label(), strong(13.0), fg);
             if active {
                 icon(
                     p,
-                    label.right_center() + vec2(10.0, 0.0),
+                    if column.is_metric() {
+                        label.left_center() - vec2(10.0, 0.0)
+                    } else {
+                        label.right_center() + vec2(10.0, 0.0)
+                    },
                     if ascending {
                         icons::ARROW_UP
                     } else {
@@ -233,13 +252,17 @@ impl ProcessPage {
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("process-rows")
             .auto_shrink([false, false]);
-        if std::mem::take(&mut self.reset_scroll) {
-            scroll = scroll.vertical_scroll_offset(0.0);
-        }
         let mut toggle = None;
         // 用完整的行填满视口，避免底部出现半截进程名称。
-        let height = body.height() / (body.height() / 43.0).round().max(1.0);
-        scroll.show_rows(
+        let preferred = if self.dense { 31.0 } else { 42.0 };
+        let height = body.height() / (body.height() / preferred).round().max(1.0);
+        // 切换行距或调整窗口大小时保持视口首行，不能沿用旧行高对应的像素位置。
+        if std::mem::take(&mut self.reset_scroll) {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        } else if self.row_height != height {
+            scroll = scroll.vertical_scroll_offset(self.top_row * height);
+        }
+        let result = scroll.show_rows(
             &mut viewport,
             height,
             self.list.visible.len(),
@@ -273,7 +296,7 @@ impl ProcessPage {
                         usage.members,
                         t,
                     );
-                    draw_metrics(p, rect, process, usage, columns, t);
+                    draw_metrics(p, rect, process, usage, columns, &self.list.scale, t);
                     if arrow.as_ref().is_some_and(egui::Response::clicked) {
                         toggle = Some(process.key);
                     } else if click.secondary_clicked()
@@ -324,6 +347,8 @@ impl ProcessPage {
                 }
             },
         );
+        self.row_height = height;
+        self.top_row = result.state.clamped_offset().y / height;
         // 等虚拟列表绘制结束再换行索引，避免当前范围在点击折叠后越界。
         if let Some(key) = toggle {
             self.list.toggle(key);
@@ -385,16 +410,29 @@ fn columns(width: f32, tree: bool) -> Vec<(Column, f32, f32)> {
     result
 }
 
+fn metric_inset(cell: Rect, row: Rect) -> f32 {
+    if row.right() - cell.right() < 1.0 {
+        18.0
+    } else {
+        10.0
+    }
+}
+
 fn draw_metrics(
     p: &egui::Painter,
     rect: Rect,
     proc: &Process,
     usage: &Usage,
     columns: &[(Column, f32, f32)],
+    scale: &usage::Scale,
     t: Theme,
 ) {
     for &(field, start, end) in columns {
-        let center = pos2(rect.left() + (start + end) * 0.5, rect.center().y);
+        let cell = Rect::from_min_size(
+            rect.min + vec2(start, 0.0),
+            vec2(end - start, rect.height()),
+        );
+        let center = cell.center();
         let value = match field {
             Column::Name => continue,
             Column::State => {
@@ -409,31 +447,54 @@ fn draw_metrics(
                 );
                 continue;
             }
-            Column::Pid => proc.key.pid.to_string(),
+            Column::Pid => {
+                p.text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    proc.key.pid,
+                    FontId::monospace(12.5),
+                    t.muted,
+                );
+                continue;
+            }
             Column::Cpu => usage.cpu.format(usage.members, format_cpu),
             Column::Memory => usage.memory.format(usage.members, format_memory),
             Column::Read => usage.read.format(usage.members, format_rate),
             Column::Write => usage.write.format(usage.members, format_rate),
         };
-        let foreground = if field == Column::Pid {
-            t.muted
-        } else if usage.members > 1 {
-            t.fg
-        } else {
-            t.secondary
-        };
+        let mut at = cell.right_center() - vec2(metric_inset(cell, rect), 0.0);
+        if let Some(fraction) = scale.fraction(field, usage) {
+            let color = if field == Column::Cpu {
+                t.brand
+            } else {
+                t.purple
+            };
+            let width = (at.x - cell.left() - 8.0).min(84.0);
+            let compact = rect.height() < 36.0;
+            let track = Rect::from_min_size(
+                at + vec2(-width, if compact { 8.0 } else { 9.0 }),
+                vec2(width, if compact { 2.0 } else { 3.0 }),
+            );
+            p.rect_filled(track, 2, color.gamma_multiply(0.12));
+            p.rect_filled(
+                Rect::from_min_size(track.min, vec2(track.width() * fraction, track.height())),
+                2,
+                color.gamma_multiply(0.83),
+            );
+        }
+        if matches!(field, Column::Cpu | Column::Memory) {
+            at.y -= 3.0;
+        }
         p.text(
-            center,
-            Align2::CENTER_CENTER,
+            at,
+            Align2::RIGHT_CENTER,
             value,
-            if field == Column::Pid {
-                FontId::monospace(12.5)
-            } else if usage.members > 1 {
+            if usage.members > 1 {
                 strong(14.0)
             } else {
                 FontId::proportional(14.0)
             },
-            foreground,
+            if usage.members > 1 { t.fg } else { t.secondary },
         );
     }
 }

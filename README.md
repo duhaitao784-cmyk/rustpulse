@@ -10,13 +10,13 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/process-dark.png">
-  <img src="docs/images/process-light.png" alt="RustPulse 进程管理界面，展示 CPU、内存、磁盘和网络曲线以及进程列表（示例数据）">
+  <img src="docs/images/process-light.png" alt="RustPulse 进程管理界面，展示近 30 秒的资源趋势、峰值和各进程的 CPU 与内存占用（示例数据）">
 </picture>
 
 ## 常用操作
 
 - **占用很高的程序已经退出了？** 按 `Ctrl+6`，选择「已退出」，点开记录后选择[查看性能历史](docs/usage.md#已退出进程性能回溯)，回看最近 10 分钟内的采样。
-- **一个程序的内存一直在涨吗？** 右键选择[查看性能历史](docs/usage.md#单进程性能历史)，点「内存」和「10 分钟」，查看工作集曲线和变化量。
+- **一个程序的内存一直在涨吗？** 在进程列表中选中它，按 `Ctrl+H` 打开[历史曲线](docs/usage.md#单进程性能历史)，点「内存」和「10 分钟」，查看工作集曲线和变化量。
 - **浏览器一共用了多少内存？** 按 `Ctrl+1`，切到[进程树](docs/usage.md#进程树)，右键点击主进程，选择[查看进程组历史](docs/usage.md#进程组性能历史)，对照内存曲线和进程数变化。
 - **峰值时哪个子进程占用最多？** 在进程组历史中选择指标，点击[定位峰值](docs/usage.md#进程组峰值回溯与成员排行)。单击排行中的成员，可回看它当时的曲线，即使它已经退出。
 - **浏览器的多个进程合计占用过高时能提醒我吗？** 按 `Ctrl+5`，打开「提醒设置」→「进程组」，开启 [CPU 或内存提醒](docs/usage.md#进程组资源超限提醒)。单击提醒记录可回看触发时的整组曲线。

@@ -1,6 +1,7 @@
 use super::{
     Usage,
     tree::{Row, Tree},
+    usage::Scale,
 };
 use crate::model::{Process, ProcessKey};
 use std::cmp::Ordering;
@@ -19,6 +20,7 @@ pub(super) struct ProcessList {
     pub matched: usize,
     pub visible: Vec<Row>,
     pub usage: Vec<Usage>,
+    pub scale: Scale,
     pub data: Vec<Process>,
 }
 
@@ -35,6 +37,7 @@ impl Default for ProcessList {
             matched: 0,
             visible: Vec::new(),
             usage: Vec::new(),
+            scale: Scale::default(),
             data: Vec::new(),
         }
     }
@@ -52,6 +55,10 @@ pub(super) enum Column {
 }
 
 impl Column {
+    pub fn is_metric(self) -> bool {
+        matches!(self, Self::Cpu | Self::Memory | Self::Read | Self::Write)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Name => "进程名称",
@@ -69,8 +76,12 @@ impl Column {
             Self::Name => "进程名称",
             Self::Pid => "进程 ID",
             Self::State => "sysinfo 报告的进程状态，Windows 下可能无法区分挂起和运行",
-            Self::Cpu => "占整机 CPU 的比例，按逻辑处理器数量折算",
-            Self::Memory => "进程的物理内存工作集，1 MiB = 1,048,576 字节",
+            Self::Cpu => {
+                "占整机 CPU 的比例，按逻辑处理器数量折算\n色条与本次采样中该列最高的完整读数比较，筛选不改变比例"
+            }
+            Self::Memory => {
+                "进程的物理内存工作集，1 MiB = 1,048,576 字节\n色条与本次采样中该列最高的完整读数比较，筛选不改变比例"
+            }
             Self::Read => "进程每秒读取的字节数，包括文件、网络及设备 I/O",
             Self::Write => "进程每秒写入的字节数，包括文件、网络及设备 I/O",
         }
@@ -178,6 +189,7 @@ impl ProcessList {
         if self.data.is_empty() {
             // 采集暂时失败时不丢弃折叠状态，恢复后再核对进程实例。
             self.visible.clear();
+            self.scale = Scale::default();
             self.matched = 0;
             return;
         }
@@ -188,6 +200,7 @@ impl ProcessList {
         {
             Usage::aggregate(&mut self.usage, parents);
         }
+        self.scale = Scale::new(&self.usage);
         let query = self.query.trim().to_lowercase();
         let matches: Vec<_> = self
             .data

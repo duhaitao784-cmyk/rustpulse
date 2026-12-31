@@ -39,7 +39,7 @@ pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, compact: bool) {
 
 fn segments(ui: &Ui, t: Theme, rect: Rect, selected: &mut ThemePreference) {
     let p = ui.painter();
-    p.rect_filled(rect, 10, t.selected);
+    p.rect_filled(rect, 10, t.rail);
     let inner = rect.shrink(3.0);
     // 按实际字宽分配三个按钮，给每个图标和左右留白分配相同的空间。
     let choices = MODES.map(|mode| {
@@ -59,7 +59,7 @@ fn segments(ui: &Ui, t: Theme, rect: Rect, selected: &mut ThemePreference) {
         let active = mode == *selected;
         let response = option(ui, button, label, active);
         if active {
-            p.rect_filled(button, 7, t.panel);
+            p.rect(button, 7, t.panel, t.border(), egui::StrokeKind::Inside);
         }
         let ink = if active || response.hovered() || response.has_focus() {
             t.fg

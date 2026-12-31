@@ -123,6 +123,65 @@ fn details_and_all_four_history_metrics_are_reachable_at_both_sizes() {
 }
 
 #[test]
+fn quick_history_follows_the_selected_instance_and_current_group_setting() {
+    for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
+        let mut w = Window::open(size);
+        let key = actual_key(std::process::id());
+        let mut data = fixture(key, Instant::now(), 0, 7);
+        data.processes[0].parent_pid = Some(key.pid);
+        w.app.update_data(Ok(capture(data)));
+        w.click("进程树");
+        w.key(Key::F, Modifiers::CTRL);
+        w.draw(vec![Event::Text("tracked".into())]);
+        w.draw(vec![]);
+        w.click("tracked.exe");
+        w.click(icons::ROWS);
+        w.click(icons::CHART_LINE_UP);
+        w.draw(vec![]);
+        assert!(w.visible("峰值  22.0%").is_some());
+        assert!(w.visible("成员排行").is_some());
+        w.key(Key::Escape, Modifiers::NONE);
+        w.click("按组汇总");
+        w.key(Key::H, Modifiers::CTRL);
+        w.draw(vec![]);
+        assert!(w.visible("峰值  7.0%").is_some());
+        assert!(w.visible("成员排行").is_none());
+        w.key(Key::Escape, Modifiers::NONE);
+        w.click("进程列表");
+        w.click("历史曲线");
+        w.draw(vec![]);
+        assert!(w.visible("峰值  7.0%").is_some());
+        w.key(Key::Escape, Modifiers::NONE);
+        assert!(w.visible("other.exe").is_none());
+    }
+}
+
+#[test]
+fn quick_history_ignores_hidden_or_unverifiable_processes() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    w.click("Code.exe");
+    w.key(Key::F, Modifiers::CTRL);
+    w.key(Key::H, Modifiers::CTRL);
+    assert!(!w.app.processes.blocks_shortcuts());
+    w.draw(vec![Event::Text("chrome".into())]);
+    w.click("进程列表");
+    assert!(w.visible("历史曲线").is_none());
+    w.key(Key::H, Modifiers::CTRL);
+    assert!(!w.app.processes.blocks_shortcuts());
+    w.key(Key::Escape, Modifiers::NONE);
+    let mut data = sample();
+    data.processes[1].key.started = None;
+    w.app.update_data(Ok(data));
+    w.draw(vec![]);
+    w.draw(vec![]);
+    assert!(w.visible("历史曲线").is_none());
+    w.click("Code.exe");
+    w.click("历史曲线");
+    w.key(Key::H, Modifiers::CTRL);
+    assert!(!w.app.processes.blocks_shortcuts());
+}
+
+#[test]
 fn paused_tree_history_defaults_to_the_parent_and_can_include_hidden_children() {
     let mut w = Window::open(crate::INITIAL_SIZE);
     let key = actual_key(std::process::id());

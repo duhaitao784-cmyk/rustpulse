@@ -19,7 +19,46 @@ pub fn row(ui: &mut Ui, height: f32) -> Rect {
 }
 
 pub fn panel(p: &Painter, rect: Rect, theme: Theme) {
-    p.rect(rect, 12, theme.panel, theme.border(), StrokeKind::Inside);
+    let fill = if p.ctx().theme() == egui::Theme::Dark {
+        // 大面积的表格与图表沿用纯黑背景，只用细边框划分区域。
+        theme.bg
+    } else {
+        let shadow = egui::epaint::Shadow {
+            offset: [0, 2],
+            blur: 6,
+            spread: 0,
+            color: Color32::from_black_alpha(10),
+        };
+        p.add(shadow.as_shape(rect, 12));
+        theme.panel
+    };
+    p.rect(rect, 12, fill, theme.border(), StrokeKind::Inside);
+}
+
+pub fn keycap(p: &Painter, rect: Rect, label: &str, t: Theme, active: bool) {
+    let (fill, line, ink) = if active {
+        (
+            t.symbol.gamma_multiply(0.04),
+            t.symbol.gamma_multiply(0.16),
+            t.symbol,
+        )
+    } else {
+        (t.surface, t.line, t.muted)
+    };
+    p.rect(
+        rect,
+        5,
+        fill,
+        egui::Stroke::new(1.0, line),
+        StrokeKind::Inside,
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::monospace(11.0),
+        ink,
+    );
 }
 
 pub fn table_head(p: &Painter, rect: Rect, t: Theme) {
@@ -40,6 +79,12 @@ pub fn icon(p: &Painter, at: Pos2, glyph: &str, size: f32, color: Color32) {
         FontId::new(size, FontFamily::Name("icons".into())),
         color,
     );
+}
+
+pub fn icon_tile(p: &Painter, at: Pos2, glyph: &str, side: f32, color: Color32) {
+    let rect = Rect::from_center_size(at, vec2(side, side));
+    p.rect_filled(rect, side * 0.29, color.gamma_multiply(0.11));
+    icon(p, at, glyph, (side * 0.64).clamp(18.0, 21.0), color);
 }
 
 pub fn action(ui: &Ui, rect: Rect, id: impl egui::AsIdSalt) -> Response {
@@ -153,6 +198,14 @@ pub fn segment(
     selected: Option<Color32>,
 ) -> Response {
     let response = action(ui, rect, id);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::Button,
+            ui.is_enabled(),
+            selected.is_some(),
+            label,
+        )
+    });
     let p = ui.painter();
     let color = if let Some(color) = selected {
         p.rect(rect, 7, t.panel, t.border(), StrokeKind::Inside);
@@ -169,6 +222,14 @@ pub fn segment(
         FontId::proportional(13.5)
     };
     p.text(rect.center(), Align2::CENTER_CENTER, label, font, color);
+    if response.has_focus() {
+        p.rect_stroke(
+            rect,
+            7,
+            egui::Stroke::new(1.5, t.accent),
+            StrokeKind::Inside,
+        );
+    }
     response
 }
 
@@ -181,9 +242,17 @@ pub fn page_title(ui: &mut Ui, page: Page, theme: Theme) -> (Rect, Rect) {
     heading(ui, label, Symbol::Page(page), theme)
 }
 
+pub(super) fn heading_layout(width: f32) -> (f32, bool) {
+    if width < 550.0 {
+        (40.0, true)
+    } else {
+        (44.0, false)
+    }
+}
+
 pub fn heading(ui: &mut Ui, title: &str, symbol: Symbol, theme: Theme) -> (Rect, Rect) {
-    let narrow = ui.available_width() < 550.0;
-    let rect = row(ui, if narrow { 40.0 } else { 44.0 });
+    let (height, narrow) = heading_layout(ui.available_width());
+    let rect = row(ui, height);
     let mut start = rect.left_center();
     if !narrow {
         symbol.draw(ui.painter(), start + vec2(16.0, 0.0), 32.0, theme);

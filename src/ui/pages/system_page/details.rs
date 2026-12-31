@@ -1,7 +1,7 @@
 use crate::{
     model::system::{SystemDrive, SystemInfo},
     ui::{
-        components::{format_memory, icon, panel, row},
+        components::{format_memory, icon_tile, panel, row},
         theme::{Theme, strong},
     },
 };
@@ -143,7 +143,7 @@ pub(super) fn show(ui: &mut Ui, t: Theme, info: &SystemInfo) {
     let os = software(info);
     let wide = ui.available_width() >= 780.0;
     let gap = 16.0;
-    let minimum = |fields: &[Field]| 72.0 + 52.0 * fields.len() as f32;
+    let minimum = |fields: &[Field]| 72.0 + 46.0 * fields.len() as f32;
     let (left, right) = if wide {
         let height = (ui.available_height() - 2.0).max(minimum(&specs).max(minimum(&os)));
         let body = row(ui, height);
@@ -172,9 +172,9 @@ fn card(
 ) {
     let p = ui.painter();
     panel(p, rect, t);
-    icon(p, rect.min + vec2(31.0, 31.0), glyph, 21.0, color);
+    icon_tile(p, rect.min + vec2(34.0, 31.0), glyph, 32.0, color);
     p.text(
-        rect.min + vec2(51.0, 31.0),
+        rect.min + vec2(60.0, 31.0),
         Align2::LEFT_CENTER,
         title,
         strong(17.0),
@@ -186,7 +186,7 @@ fn card(
         let right = rect.right() - 20.0;
         let left = rect.left() + 20.0;
         let center = top + step * 0.5;
-        p.hline(left..=right, top, t.border());
+        p.hline(left..=right, top, t.divider());
         let label = p.text(
             pos2(left, center),
             Align2::LEFT_CENTER,

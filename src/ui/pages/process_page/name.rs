@@ -51,7 +51,7 @@ pub(super) fn draw(
         }
         if row.children > 0 {
             let center = pos2(x, y);
-            let target = Rect::from_center_size(center, vec2(26.0, 30.0));
+            let target = Rect::from_center_size(center, vec2(26.0, cell.height().min(30.0)));
             let response = action(ui, target, ("branch", proc.key));
             let hover = response.hovered() || response.has_focus();
             if row.expanded {
@@ -104,9 +104,10 @@ pub(super) fn draw(
         x += 14.0;
     }
     if !compact {
-        let logo = pos2(x + 13.0, y);
-        process_icon(p, logo, &proc.name, t, Some(26.0));
-        x += 36.0;
+        let side = if cell.height() < 36.0 { 22.0 } else { 26.0 };
+        let logo = pos2(x + side * 0.5, y);
+        process_icon(p, logo, &proc.name, t, Some(side));
+        x += side + 10.0;
     }
     let fg = if branch.is_some_and(|r| r.context) {
         t.muted

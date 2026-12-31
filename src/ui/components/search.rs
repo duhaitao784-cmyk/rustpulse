@@ -1,4 +1,4 @@
-use super::{action, icon};
+use super::{action, icon, keycap};
 use crate::ui::theme::Theme;
 use egui::{Align2, FontId, Frame, Id, Key, Rect, Stroke, StrokeKind, TextEdit, Ui, vec2};
 use egui_phosphor::regular as icons;
@@ -88,14 +88,7 @@ pub fn search_box(
     let p = ui.painter();
     if show_key {
         let key = Rect::from_center_size(rect.right_center() - vec2(34.0, 0.0), vec2(48.0, 21.0));
-        p.rect(key, 5, t.surface, t.border(), StrokeKind::Inside);
-        p.text(
-            key.center(),
-            Align2::CENTER_CENTER,
-            "Ctrl+F",
-            FontId::monospace(11.0),
-            t.muted,
-        );
+        keycap(p, key, "Ctrl+F", t, false);
     } else if !query.is_empty() {
         let clear = Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), vec2(28.0, 28.0));
         let response = action(ui, clear, ("clear", id));

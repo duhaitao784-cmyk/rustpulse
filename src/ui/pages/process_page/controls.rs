@@ -66,24 +66,45 @@ impl ProcessControls {
     }
 
     pub fn open(&mut self, process: &Process, at: Pos2, details: bool) {
-        if self.pending.is_some() {
-            return;
-        }
-        self.notice = None;
-        let access = actions::inspect(process.key);
-        self.panel = Some(Panel {
-            process: process.clone(),
-            history: history::History::default(),
-            unavailable: matches!(access.path, Err(ActionError::Gone | ActionError::Changed))
-                .then_some(ActionError::Gone),
-            copied_until: None,
-            access,
-            view: if details {
+        self.open_view(
+            process,
+            if details {
                 View::Details
             } else {
                 View::Menu(at)
             },
-        });
+        );
+    }
+
+    pub fn open_history(&mut self, process: &Process, grouped: bool) {
+        if process.key.started.is_none() {
+            return;
+        }
+        let Some(panel) = self.open_view(process, View::History) else {
+            return;
+        };
+        if grouped {
+            panel.history.scope = history::Scope::Group;
+        }
+    }
+
+    fn open_view(&mut self, process: &Process, view: View) -> Option<&mut Panel> {
+        if self.pending.is_some() {
+            return None;
+        }
+        self.notice = None;
+        let access = actions::inspect(process.key);
+        Some(
+            self.panel.insert(Panel {
+                process: process.clone(),
+                history: history::History::default(),
+                unavailable: matches!(access.path, Err(ActionError::Gone | ActionError::Changed))
+                    .then_some(ActionError::Gone),
+                copied_until: None,
+                access,
+                view,
+            }),
+        )
     }
 
     // 快照继续更新，菜单和弹窗始终跟随原来的进程实例，与列表行号无关。

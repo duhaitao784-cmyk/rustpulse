@@ -3,6 +3,53 @@ use crate::model::MemoryDetails;
 use egui::pos2;
 
 #[test]
+fn overview_peaks_use_the_last_thirty_seconds_and_pause_with_the_snapshot() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    let start = w.app.live.history.back().unwrap().at;
+    let push = |w: &mut Window, second, value| {
+        let mut data = sample();
+        data.sample.at = start + Duration::from_secs(second);
+        data.sample.metrics.cpu_percent = value;
+        w.app.update_data(Ok(data));
+        w.draw(vec![]);
+    };
+    assert!(w.visible("峰值 18.2%").is_none());
+    push(&mut w, 1, Some(42.0));
+    push(&mut w, 3, Some(21.0));
+    push(&mut w, 31, Some(12.0));
+    assert!(w.visible("峰值 42.0%").is_some());
+    w.click("实时 · 1 秒");
+    w.click(icons::CPU);
+    w.click("15 秒");
+    assert!(w.visible("峰值 42.0%").is_some());
+    w.click("已暂停");
+    push(&mut w, 32, None);
+    assert!(w.visible("峰值 42.0%").is_none());
+    assert!(w.visible("峰值 21.0%").is_some());
+    w.screen.set_width(980.0);
+    w.draw(vec![]);
+    assert!(w.visible("峰值 21.0%").is_none());
+    assert!(w.visible("CPU 使用率").is_some());
+}
+
+#[test]
+fn medium_height_keeps_both_charts_and_the_summary_in_view() {
+    let mut w = Window::open(egui::vec2(1120.0, 650.0));
+    w.click(icons::CPU);
+    for label in ["当前", "平均", "峰值", "18.2 %", "CPU 1"] {
+        let rect = w.visible(label).unwrap_or_else(|| panic!("未显示 {label}"));
+        assert!(rect.bottom() <= w.screen.bottom() - 24.0);
+    }
+    w.click(icons::MEMORY);
+    assert!(w.visible("非分页池").is_some());
+    w.screen.set_height(600.0);
+    w.click(icons::HARD_DRIVE);
+    for label in ["读取", "写入", "200.0 MB/s", "50.0 MB/s"] {
+        assert!(w.visible(label).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn all_32_logical_processors_fit_and_selection_follows_refresh() {
     let mut w = Window::open(crate::INITIAL_SIZE);
     let mut data = sample();

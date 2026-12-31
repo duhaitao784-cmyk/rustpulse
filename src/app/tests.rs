@@ -174,6 +174,11 @@ impl Window {
     }
 
     fn click_at(&mut self, pos: Pos2, button: PointerButton) {
+        self.click_frame(pos, button);
+        self.draw(vec![]);
+    }
+
+    fn click_frame(&mut self, pos: Pos2, button: PointerButton) {
         let press = |pressed| Event::PointerButton {
             pos,
             button,
@@ -181,7 +186,6 @@ impl Window {
             modifiers: Modifiers::NONE,
         };
         self.draw(vec![Event::PointerMoved(pos), press(true), press(false)]);
-        self.draw(vec![]);
     }
 
     fn scroll_down(&mut self, pos: Pos2) {

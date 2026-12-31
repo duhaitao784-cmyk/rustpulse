@@ -13,7 +13,7 @@ impl NetworkPage {
         } else if ui.available_width() < 700.0 {
             64.0
         } else {
-            82.0
+            74.0
         };
         let strip = Overview::new(ui, t, Category::ALL.len(), 1, height);
         let p = ui.painter();

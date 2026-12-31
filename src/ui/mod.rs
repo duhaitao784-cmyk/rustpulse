@@ -15,14 +15,22 @@ use theme::Theme;
 
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
-pub fn content(ui: &mut Ui, theme: Theme, view: impl egui::AsIdSalt, draw: impl FnOnce(&mut Ui)) {
-    let margin = if ui.available_height() < 360.0 {
+fn content_margin(size: egui::Vec2) -> egui::Margin {
+    if size.y < 360.0 {
         egui::Margin::symmetric(14, 8)
-    } else if ui.available_width() < 660.0 || ui.available_height() < 460.0 {
+    } else if size.x < 660.0 || size.y < 460.0 {
         egui::Margin::symmetric(14, 12)
     } else {
-        egui::Margin::symmetric(30, 24)
-    };
+        // 侧栏右侧已有 12 点留白，两边合起来与页面外沿的 24 点一致。
+        egui::Margin {
+            left: 12,
+            ..egui::Margin::same(24)
+        }
+    }
+}
+
+pub fn content(ui: &mut Ui, theme: Theme, view: impl egui::AsIdSalt, draw: impl FnOnce(&mut Ui)) {
+    let margin = content_margin(ui.available_size());
     egui::CentralPanel::default()
         .frame(Frame::NONE.fill(theme.bg).inner_margin(margin))
         .show(ui, |ui| {
@@ -34,17 +42,23 @@ pub fn content(ui: &mut Ui, theme: Theme, view: impl egui::AsIdSalt, draw: impl 
         });
 }
 
-fn status_bar(ui: &mut Ui, theme: Theme) -> bool {
+fn status_bar(ui: &mut Ui, theme: Theme, sidebar_width: f32, left: impl FnOnce(&Ui, Rect)) -> bool {
     egui::Panel::bottom("status")
         .exact_size(34.0)
         .resizable(false)
         .show_separator_line(false)
         .frame(Frame::NONE.fill(theme.bg))
         .show(ui, |ui| {
-            let rect = ui.max_rect();
+            let area = ui.max_rect();
+            let (side, rect) = area.split_left_right_at_x(area.left() + sidebar_width);
+            left(ui, side);
             let y = rect.center().y;
             let p = ui.painter();
-            p.hline(rect.x_range(), rect.top(), theme.border());
+            p.hline(
+                area.left() + 12.0..=area.right() - 12.0,
+                area.top(),
+                theme.divider(),
+            );
             p.circle_filled(pos2(rect.left() + 24.0, y), 3.5, theme.green);
             let status = p.text(
                 pos2(rect.left() + 36.0, y),

@@ -1,4 +1,4 @@
-use super::{Overview, icon};
+use super::{Overview, icon, icon_tile};
 use crate::{
     model::Metrics,
     ui::{
@@ -119,7 +119,7 @@ pub fn metric_cards(
     live: &LiveView,
     selected: Option<Resource>,
 ) -> Option<Resource> {
-    let short = selected.is_some() && ui.available_height() < 460.0;
+    let short = ui.available_height() < if selected.is_some() { 460.0 } else { 396.0 };
     let narrow = !short && ui.available_width() < 640.0;
     let strip = if short {
         Overview::new(ui, theme, 4, 1, 60.0)
@@ -152,7 +152,26 @@ pub fn metric_cards(
         if response.clicked() {
             clicked = Some(resource);
         }
+        response.widget_info(|| {
+            let label = format!("{}  {value} {unit}", resource.name());
+            egui::WidgetInfo::selected(
+                egui::Role::Button,
+                ui.is_enabled(),
+                Some(resource) == selected,
+                label,
+            )
+        });
+        let data = resource.series(live, 30.0);
+        let peak = data.iter().map(|p| p.1).fold(0.0, f32::max);
+        let peak_label = (data.len() >= 2 && live.error.is_none()).then(|| {
+            let (value, unit) = resource.formatted(Some(peak));
+            let space = if unit == "%" { "" } else { " " };
+            format!("峰值 {value}{space}{unit}")
+        });
         let mut tip = resource.description().to_owned();
+        if let Some(label) = &peak_label {
+            tip.push_str(&format!("\n近 30 秒{label}"));
+        }
         if current.is_none() {
             tip.push_str("\n等待有效采样，无法读取的指标显示为 —");
         }
@@ -181,19 +200,35 @@ pub fn metric_cards(
             continue;
         }
         let left = if rect.width() < 192.0 || narrow {
-            15.0
+            13.0
         } else {
-            21.0
+            16.0
         };
-        let at = rect.min + vec2(left, if narrow { 20.0 } else { 23.0 });
-        icon(p, at + vec2(9.0, 0.0), glyph, 19.0, color);
-        p.text(
-            at + vec2(25.0, 0.0),
+        let at = rect.min + vec2(left, if narrow { 18.0 } else { 23.0 });
+        let center = at + vec2(if narrow { 9.0 } else { 13.0 }, 0.0);
+        if narrow {
+            icon(p, center, glyph, 18.0, color);
+        } else {
+            icon_tile(p, center, glyph, 26.0, color);
+        }
+        let name = p.text(
+            center + vec2(if narrow { 15.0 } else { 21.0 }, 0.0),
             Align2::LEFT_CENTER,
             resource.name(),
             strong(14.0),
             theme.secondary,
         );
+        // 四项一起切换为精简样式，避免读数变长时标题栏反复跳动。
+        if !narrow
+            && rect.width() >= 188.0
+            && let Some(label) = peak_label
+        {
+            let text = p.layout_no_wrap(label, FontId::proportional(12.0), theme.muted);
+            let x = rect.right() - left - text.size().x;
+            if x >= name.right() + 8.0 {
+                p.galley(pos2(x, at.y - 0.5 * text.size().y), text, theme.muted);
+            }
+        }
         let size = if narrow {
             22.0
         } else if rect.width() < 192.0 {
@@ -202,7 +237,7 @@ pub fn metric_cards(
             28.0
         };
         let number = p.text(
-            at + vec2(0.0, if narrow { 26.0 } else { 29.0 }),
+            at + vec2(0.0, if narrow { 26.0 } else { 30.0 }),
             Align2::LEFT_CENTER,
             value,
             strong(size),
@@ -219,11 +254,9 @@ pub fn metric_cards(
             let x = (rect.left() + 124.0).max(unit.right() + 10.0);
             Rect::from_min_max(pos2(x, rect.top() + 22.0), rect.max - vec2(left, 17.0))
         } else {
-            Rect::from_min_max(rect.min + vec2(left, 73.0), rect.max - vec2(left, 14.0))
+            Rect::from_min_max(rect.min + vec2(left, 72.0), rect.max - vec2(left, 10.0))
         };
         if plot.width() >= 40.0 {
-            let data = resource.series(live, 30.0);
-            let peak = data.iter().map(|p| p.1).fold(0.0, f32::max);
             let low = data.iter().map(|p| p.1).fold(peak, f32::min);
             let margin = match resource {
                 Resource::Cpu | Resource::Memory => 3.0,
@@ -255,10 +288,10 @@ pub fn chart(
     let (low, high) = bounds.into_inner();
     let width = if rect.height() > 80.0 {
         2.3
-    } else if rect.height() < 32.0 {
-        1.55
+    } else if rect.height() < 30.0 {
+        1.5
     } else {
-        1.65
+        1.8
     };
     let stroke = Stroke::new(width, color);
     let mut points = Vec::with_capacity(samples.len());
@@ -281,13 +314,16 @@ pub fn chart(
             fill.add_triangle(n, n - 1, n + 1);
         }
         points.push(point);
-        fill.colored_vertex(point, color.gamma_multiply(0.17));
+        fill.colored_vertex(point, color.gamma_multiply(0.21));
         fill.colored_vertex(pos2(x, rect.bottom()), Color32::TRANSPARENT);
     }
     if let Some(&end) = points.last() {
         p.add(Shape::mesh(fill));
         p.line(points, stroke);
-        p.circle_filled(end, if rect.height() < 32.0 { 1.5 } else { 2.5 }, color);
+        if rect.height() >= 30.0 && samples.last().is_some_and(|pt| pt.0 == 0.0) {
+            p.circle_filled(end, 5.0, color.gamma_multiply(0.15));
+        }
+        p.circle_filled(end, if rect.height() < 30.0 { 1.6 } else { 2.6 }, color);
     }
 }
 

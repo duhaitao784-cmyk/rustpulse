@@ -3,7 +3,7 @@ use super::{
     memory, row, tabs,
 };
 use crate::ui::{
-    components::{action, panel},
+    components::{action, icon_tile, panel},
     pages::process_page::process_icon,
     theme::strong,
 };
@@ -24,9 +24,7 @@ impl DailyPage {
         panel(p, area, t);
         let header = if small { 44.0 } else { 62.0 };
         let y = area.top() + header * 0.5;
-        let badge = Rect::from_center_size(pos2(area.left() + 32.0, y), vec2(32.0, 32.0));
-        p.rect_filled(badge, 9, color.gamma_multiply(0.14));
-        icon(p, badge.center(), glyph, 21.0, color);
+        icon_tile(p, pos2(area.left() + 32.0, y), glyph, 32.0, color);
         p.text(
             pos2(area.left() + 59.0, y),
             Align2::LEFT_CENTER,

@@ -1,40 +1,32 @@
-use super::{Theme, action, icon, panel, row, strong};
-use egui::{Align2, Color32, Painter, Rect, Response, StrokeKind, Ui, vec2};
+use super::{Theme, action, icon_tile, panel, row, strong};
+use egui::{Align2, Color32, Painter, Rect, Response, Stroke, StrokeKind, Ui, vec2};
 
-/// 指标和筛选项共用一个面板，每项仍可独立点击。窄窗口允许换成两行。
+/// 指标和筛选项共用网格，间距从给定的总高度内扣除，避免把下方的表格挤出首屏。
 pub struct Overview {
     bounds: Rect,
     columns: usize,
-    height: f32,
+    size: egui::Vec2,
+    gap: f32,
     theme: Theme,
 }
 
 impl Overview {
     pub fn new(ui: &mut Ui, theme: Theme, columns: usize, rows: usize, height: f32) -> Self {
         let bounds = row(ui, height * rows as f32);
-        let p = ui.painter();
-        panel(p, bounds, theme);
-        let inset = (height * 0.18).min(16.0);
-        for i in 1..columns {
-            let x = bounds.left() + bounds.width() * i as f32 / columns as f32;
-            p.vline(
-                x,
-                bounds.top() + inset..=bounds.bottom() - inset,
-                theme.border(),
-            );
-        }
-        for i in 1..rows {
-            let y = bounds.top() + i as f32 * height;
-            p.hline(
-                bounds.left() + inset..=bounds.right() - inset,
-                y,
-                theme.border(),
-            );
-        }
+        let gap = if height < 65.0 || bounds.width() < 640.0 {
+            6.0
+        } else {
+            12.0
+        };
+        let size = vec2(
+            (bounds.width() + gap) / columns as f32 - gap,
+            (bounds.height() + gap) / rows as f32 - gap,
+        );
         Self {
             bounds,
             columns,
-            height,
+            size,
+            gap,
             theme,
         }
     }
@@ -46,32 +38,39 @@ impl Overview {
         id: impl egui::AsIdSalt,
         selected: Option<Color32>,
     ) -> Response {
-        let width = self.bounds.width() / self.columns as f32;
         let origin = self.bounds.min
             + vec2(
-                (index % self.columns) as f32 * width,
-                (index / self.columns) as f32 * self.height,
+                (index % self.columns) as f32 * (self.size.x + self.gap),
+                (index / self.columns) as f32 * (self.size.y + self.gap),
             );
-        let rect = Rect::from_min_size(origin, vec2(width, self.height));
+        let rect = Rect::from_min_size(origin, self.size);
         let click = action(ui, rect, id);
-        let inset = rect.shrink(if self.height < 45.0 { 3.0 } else { 5.0 });
         let p = ui.painter();
+        let t = self.theme;
+        panel(p, rect, t);
         if let Some(color) = selected {
-            p.rect_filled(inset, 8, color.gamma_multiply(0.09));
-            p.rect_filled(
-                Rect::from_center_size(inset.center_bottom(), vec2(inset.width() * 0.42, 2.5)),
-                2,
-                color,
+            p.rect(
+                rect,
+                12,
+                color.gamma_multiply(0.055),
+                Stroke::new(1.5, color),
+                StrokeKind::Inside,
             );
-        } else if click.hovered() || click.has_focus() {
-            p.rect_filled(inset, 8, self.theme.surface);
+        } else if click.hovered() {
+            p.rect(
+                rect,
+                12,
+                t.symbol.gamma_multiply(0.035),
+                Stroke::new(1.0, t.symbol.gamma_multiply(0.55)),
+                StrokeKind::Inside,
+            );
         }
         if click.has_focus() {
             p.rect_stroke(
-                inset,
-                8,
-                egui::Stroke::new(1.0, self.theme.accent),
-                StrokeKind::Inside,
+                rect.expand(1.0),
+                13,
+                Stroke::new(1.5, t.accent),
+                StrokeKind::Outside,
             );
         }
         click
@@ -88,13 +87,20 @@ impl Overview {
     ) {
         let t = self.theme;
         if rect.height() < 45.0 {
-            p.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                strong(13.0),
-                t.secondary,
-            );
+            let name = p.layout_no_wrap(label.to_owned(), strong(13.0), t.secondary);
+            let count = p.layout_no_wrap(value, strong(14.0), color);
+            let width = name.size().x + 8.0 + count.size().x;
+            if rect.width() >= 120.0 && width + 16.0 <= rect.width() {
+                let start = rect.center() - vec2(width * 0.5, 0.0);
+                p.galley(start - vec2(0.0, name.size().y * 0.5), name, t.secondary);
+                p.galley(
+                    start + vec2(width - count.size().x, -count.size().y * 0.5),
+                    count,
+                    color,
+                );
+            } else {
+                p.galley(rect.center() - name.size() * 0.5, name, t.secondary);
+            }
         } else if rect.width() < 140.0 || rect.height() < 64.0 {
             p.text(
                 rect.center() - vec2(0.0, 11.0),
@@ -111,20 +117,21 @@ impl Overview {
                 color,
             );
         } else {
-            let start = rect.left_center() + vec2(21.0, -15.0);
-            icon(p, start + vec2(9.0, 0.0), glyph, 19.0, color);
+            let at = rect.left_center() + vec2(32.0, 0.0);
+            icon_tile(p, at, glyph, 34.0, color);
+            let start = at + vec2(29.0, 0.0);
             p.text(
-                start + vec2(25.0, 0.0),
+                start - vec2(0.0, 14.0),
                 Align2::LEFT_CENTER,
                 label,
-                strong(13.5),
+                strong(13.0),
                 t.secondary,
             );
             p.text(
-                start + vec2(0.0, 28.0),
+                start + vec2(0.0, 10.0),
                 Align2::LEFT_CENTER,
                 value,
-                strong(24.0),
+                strong(23.0),
                 t.fg,
             );
         }

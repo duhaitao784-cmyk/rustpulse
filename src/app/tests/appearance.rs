@@ -51,6 +51,28 @@ fn system_mode_tracks_changes_even_while_paused_and_preserves_manual_overrides()
 }
 
 #[test]
+fn manual_and_system_dark_modes_use_black_with_neutral_surfaces() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    w.system_theme = Some(Theme::Dark);
+    for mode in ["深色", "跟随系统"] {
+        w.click_theme(mode);
+        let style = w.ctx.global_style();
+        let v = &style.visuals;
+        assert_eq!(v.panel_fill, egui::Color32::BLACK);
+        for fill in [v.window_fill, v.extreme_bg_color, v.faint_bg_color] {
+            assert_eq!(fill, egui::Color32::from_gray(fill.r()));
+            assert_ne!(fill, v.panel_fill);
+        }
+    }
+    w.system_theme = Some(Theme::Light);
+    w.draw(vec![]);
+    assert_eq!(
+        w.ctx.global_style().visuals.panel_fill,
+        crate::ui::theme::Theme::new(false).bg
+    );
+}
+
+#[test]
 fn compact_appearance_menu_marks_the_preference_and_escape_keeps_search() {
     let mut w = Window::open(crate::INITIAL_SIZE);
     w.system_theme = Some(Theme::Dark);
@@ -95,7 +117,7 @@ fn small_text_has_sufficient_contrast_in_both_themes() {
     };
     for dark in [false, true] {
         let t = crate::ui::theme::Theme::new(dark);
-        for paper in [t.bg, t.rail, t.panel, t.surface, t.selected] {
+        for paper in [t.bg, t.rail, t.panel, t.surface, t.selected, t.nav] {
             for ink in [
                 t.fg,
                 t.secondary,
@@ -106,6 +128,7 @@ fn small_text_has_sufficient_contrast_in_both_themes() {
                 t.blue,
                 t.purple,
                 t.danger,
+                t.symbol,
             ] {
                 let (a, b) = (luminance(paper), luminance(ink));
                 let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
@@ -113,6 +136,70 @@ fn small_text_has_sufficient_contrast_in_both_themes() {
             }
         }
     }
+}
+
+#[test]
+fn navigation_discloses_shortcuts_on_hover_or_control() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    assert!(w.visible("Ctrl+1").is_some());
+    assert!(w.visible("Ctrl+3").is_none());
+    let pos = w.visible("系统信息").unwrap().center();
+    w.draw(vec![Event::PointerMoved(pos)]);
+    assert!(w.visible("Ctrl+3").is_some());
+    w.draw(vec![
+        Event::PointerGone,
+        Event::ModifiersChanged(Modifiers::CTRL),
+    ]);
+    for key in 1..=Page::ALL.len() {
+        assert!(w.visible(&format!("Ctrl+{key}")).is_some());
+    }
+    w.draw(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    assert!(w.visible("Ctrl+3").is_none());
+}
+
+#[test]
+fn density_changes_preserve_selection_and_a_scrolled_viewport() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    let mut data = sample();
+    let base = data.processes[0].clone();
+    data.processes = (1..=150)
+        .map(|id| {
+            let mut item = base.clone();
+            item.key.pid = id;
+            item.name = format!("app-{id}.exe");
+            item
+        })
+        .collect();
+    w.app.update_data(Ok(data));
+    w.draw(vec![]);
+    let y = |w: &Window, name: &str| w.visible(name).unwrap().center().y;
+    let spacing = y(&w, "app-2.exe") - y(&w, "app-1.exe");
+    w.scroll_down(w.visible("app-1.exe").unwrap().center());
+    for _ in 0..30 {
+        w.draw(vec![]);
+    }
+    let first = |w: &Window| {
+        let top = w.visible("进程名称").unwrap().bottom() + 10.0;
+        w.labels
+            .iter()
+            .find(|(name, rect)| name.starts_with("app-") && rect.center().y >= top)
+            .unwrap()
+            .0
+            .clone()
+    };
+    let before = first(&w);
+    assert_ne!(before, "app-1.exe");
+    w.click(&before);
+    w.click("紧凑");
+    assert_eq!(first(&w), before);
+    assert!(w.visible("历史曲线").is_some());
+    w.key(Key::Num2, Modifiers::CTRL);
+    w.key(Key::Num1, Modifiers::CTRL);
+    w.click("PID");
+    let dense = y(&w, "app-2.exe") - y(&w, "app-1.exe");
+    assert!(dense < spacing * 0.85);
+    w.click(icons::ROWS);
+    assert!((y(&w, "app-2.exe") - y(&w, "app-1.exe") - spacing).abs() < 1.0);
 }
 
 #[test]
@@ -172,6 +259,68 @@ fn hovering_the_collapsed_logo_reveals_the_expand_button() {
     w.click(icons::SIDEBAR_SIMPLE);
     assert!(!w.app.collapsed);
     assert!(w.visible("RustPulse").is_some());
+}
+
+#[test]
+fn sidebar_clicks_update_the_page_and_navigation_in_the_same_frame() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    // 不额外绘制第二帧，检查点击时是否仍然高亮上一个页面。
+    let target = w.visible("性能监控").unwrap().center();
+    w.click_frame(target, PointerButton::Primary);
+    assert!(w.visible("CPU 使用率").is_some());
+    assert!(w.visible("Ctrl+1").is_none());
+    assert!(w.visible("Ctrl+2").is_some());
+    let toggle = w.visible(icons::SIDEBAR_SIMPLE).unwrap().center();
+    w.click_frame(toggle, PointerButton::Primary);
+    assert!(w.app.collapsed);
+    assert!(w.visible("RustPulse").is_none());
+    assert!(w.visible("CPU 使用率").is_some());
+}
+
+#[test]
+fn sidebar_and_content_share_header_and_status_row_alignment() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    for (width, height, collapsed) in [
+        (520., 360., false),
+        (859., 500., false),
+        (860., 360., false),
+        (860., 499., false),
+        (860., 500., false),
+        (876., 590., false),
+        (1200., 800., false),
+        (1200., 800., true),
+    ] {
+        w.app.collapsed = collapsed;
+        w.screen.max = egui::pos2(width, height);
+        w.draw(vec![Event::PointerGone]);
+        w.draw(vec![]);
+        let nav = w
+            .ctx
+            .read_response(crate::ui::sidebar::page_id(Page::Processes))
+            .unwrap()
+            .rect;
+        let center = |text| w.visible(text).unwrap().center().y;
+        let title = w
+            .labels
+            .iter()
+            .find_map(|(text, rect)| {
+                (text == "进程管理" && rect.left() > nav.right()).then_some(*rect)
+            })
+            .unwrap();
+        assert!(nav.top() > title.bottom());
+        if w.visible("RustPulse").is_some() {
+            assert!(
+                (center("RustPulse") - title.center().y).abs() <= 3.0,
+                "{width} × {height}"
+            );
+        }
+        if collapsed || width < 860.0 || height < 500.0 {
+            assert!(
+                (center(icons::SUN) - center("关于")).abs() <= 3.0,
+                "{width} × {height}"
+            );
+        }
+    }
 }
 
 #[test]

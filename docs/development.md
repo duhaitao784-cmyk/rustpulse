@@ -75,7 +75,8 @@ git config --local push.followTags true
 - [src/model/network.rs](../src/model/network.rs) 定义网络连接和状态。[src/monitor/network/win.rs](../src/monitor/network/win.rs) 读取 Windows 的 IPv4、IPv6 连接表和所属 PID。
 - [src/model/system.rs](../src/model/system.rs) 定义设备配置。[src/monitor/system.rs](../src/monitor/system.rs) 按需采集系统信息，[Windows 实现](../src/monitor/system/win.rs) 补充系统版本、内存、DXGI 显卡和系统盘信息。
 - [src/actions/](../src/actions/) 通过 Windows API 核对进程身份、查询可执行文件路径、定位文件和结束进程。
-- [src/ui/pages/process_page/list.rs](../src/ui/pages/process_page/list.rs) 管理视图、排序和筛选。[tree.rs](../src/ui/pages/process_page/tree.rs) 管理树形行和折叠状态。[usage.rs](../src/ui/pages/process_page/usage.rs) 格式化表格合计和部分读数标记。[name.rs](../src/ui/pages/process_page/name.rs) 绘制分支连线、箭头、名称和成员数。
+- [src/ui/pages/process_page/list.rs](../src/ui/pages/process_page/list.rs) 管理视图、排序和筛选。[tree.rs](../src/ui/pages/process_page/tree.rs) 管理树形行和折叠状态。[usage.rs](../src/ui/pages/process_page/usage.rs) 格式化合计和部分读数标记，在筛选前按整列完整读数计算 CPU 和内存色条的比例。[name.rs](../src/ui/pages/process_page/name.rs) 绘制分支连线、箭头、名称和成员数。
+- [toolbar.rs](../src/ui/pages/process_page/toolbar.rs) 提供行距切换和历史曲线入口。[process_page.rs](../src/ui/pages/process_page.rs) 在行高变化时按首行位置恢复滚动，按钮和 `Ctrl+H` 共用同一套单进程与整组历史选择逻辑。
 - [src/ui/pages/process_page/controls.rs](../src/ui/pages/process_page/controls.rs) 管理进程菜单、详情、结束确认和操作结果提示。
 - [controls/history.rs](../src/ui/pages/process_page/controls/history.rs) 为选中的进程回填历史并追加新采样。[scope.rs](../src/ui/pages/process_page/controls/history/scope.rs) 切换单进程与整组视图，[series.rs](../src/ui/pages/process_page/controls/history/series.rs) 计算统计值和纵轴范围，[plot.rs](../src/ui/pages/process_page/controls/history/plot.rs) 按同一时间轴绘制资源曲线、进程数和悬停读数。
 - [replay.rs](../src/ui/pages/process_page/controls/history/replay.rs) 从追踪、提醒或整机回溯排行打开只读快照，按原进程标识提取曲线并标注选中时刻。历史入口不查询当前 PID 的操作权限。

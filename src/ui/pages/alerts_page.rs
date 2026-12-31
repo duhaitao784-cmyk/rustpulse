@@ -8,7 +8,9 @@ use crate::{
     model::alerts::{Alert, Leader, Limits, Metric, Report, Rules, Scope, Status},
     ui::{
         LiveView,
-        components::{Resource, header_button, icon, page_title, panel, row, segment, status_chip},
+        components::{
+            Resource, header_button, icon, icon_tile, page_title, panel, row, segment, status_chip,
+        },
         theme::{Theme, strong},
     },
 };
@@ -259,9 +261,9 @@ impl AlertsPage {
         } else {
             format!("{} 最高占用", metric.label())
         };
-        icon(p, pos2(l + 10.0, y), glyph, 20.0, fg);
+        icon_tile(p, pos2(l + 11.0, y), glyph, 27.0, fg);
         p.text(
-            pos2(l + 28.0, y),
+            pos2(l + 32.0, y),
             Align2::LEFT_CENTER,
             name,
             strong(15.0),

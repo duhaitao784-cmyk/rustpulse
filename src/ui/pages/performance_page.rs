@@ -94,7 +94,7 @@ impl PerformancePage {
                 "网络吞吐量"
             };
             let min_height = if ui.available_width() >= 640.0 {
-                430.0
+                354.0
             } else {
                 560.0
             };
@@ -107,7 +107,13 @@ impl PerformancePage {
         }
 
         let (main, details) = if ui.available_width() >= 800.0 && height >= 320.0 {
-            let body = row(ui, height.max(440.0));
+            // 处理器网格可以独立滚动，内存详情需要额外留出四行读数。
+            let minimum = if self.selected == Resource::Cpu {
+                320.0
+            } else {
+                388.0
+            };
+            let body = row(ui, height.max(minimum));
             let mid = body.center().x;
             (
                 Rect::from_min_max(body.min, pos2(mid - 8.0, body.bottom())),
@@ -247,6 +253,13 @@ impl PerformancePage {
         .enumerate()
         {
             let x = card.left() + card.width() * (i as f32 + 0.5) / 3.0;
+            if i > 0 {
+                p.vline(
+                    x - card.width() / 6.0,
+                    card.bottom() - 60.0..=card.bottom() - 16.0,
+                    t.border(),
+                );
+            }
             p.text(
                 pos2(x, card.bottom() - 54.0),
                 Align2::CENTER_CENTER,
