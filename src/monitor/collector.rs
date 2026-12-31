@@ -1,5 +1,7 @@
 use super::Reading;
-use crate::model::{Metrics, Process, ProcessKey, ProcessState, Sample, Snapshot};
+use crate::model::{
+    Metrics, Process, ProcessKey, ProcessState, Sample, Snapshot, process_history::Frame,
+};
 use std::{collections::HashMap, ffi::OsString, hash::Hash, path::PathBuf, time::Instant};
 use sysinfo::{
     DiskRefreshKind, Disks, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessStatus,
@@ -20,6 +22,7 @@ pub(super) struct Collector {
     networks: Option<Networks>,
     last_at: Option<Instant>,
     processes: HashMap<ProcessKey, Counters>,
+    last_frame: Option<Frame>,
     disk_bytes: HashMap<PathBuf, [u64; 2]>,
     network_bytes: HashMap<OsString, [u64; 2]>,
 }
@@ -34,6 +37,7 @@ impl Collector {
             networks: Networks::new().ok(),
             last_at: None,
             processes: HashMap::new(),
+            last_frame: None,
             disk_bytes: HashMap::new(),
             network_bytes: HashMap::new(),
         })
@@ -139,6 +143,11 @@ impl Collector {
             download_mbps,
             upload_mbps,
         };
+        let process_history = match &self.last_frame {
+            Some(frame) => frame.capture_next(&processes),
+            None => Frame::capture(&processes),
+        };
+        self.last_frame = Some(process_history.clone());
         Ok(Snapshot {
             wall_at,
             network,
@@ -147,7 +156,7 @@ impl Collector {
                 local_time,
                 metrics,
                 rankings: crate::model::history::Rankings::capture(&processes),
-                process_history: crate::model::process_history::Frame::capture(&processes),
+                process_history,
             },
             processes,
         })
@@ -261,6 +270,11 @@ mod tests {
         let process = snapshot.processes.iter().find(|p| p.key == key).unwrap();
         assert_eq!(process.parent_pid, Some(std::process::id()));
         assert!(child.wait().unwrap().success());
+        let parent = crate::actions::tests::actual_key(std::process::id());
+        let members = snapshot.sample.process_history.members(parent);
+        let row = members.iter().find(|m| m.key == key).unwrap();
+        assert_eq!(row.name.as_ref(), process.name);
+        assert_eq!(row.readings.memory_bytes, process.memory_bytes);
     }
 
     #[test]

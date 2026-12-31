@@ -1,14 +1,11 @@
-//! 每帧保存可核实的进程实例、自身读数及当时的子树合计，随所属的 Sample 一起淘汰。
+//! 每帧保存进程实例、自身读数、当时的子树范围及合计。只有身份可核实的实例能跨帧查询。
 pub mod summary;
 
 use super::{
     Process, ProcessKey, Sample,
     process_group::{self, Usage},
 };
-use std::{
-    collections::VecDeque,
-    time::{Instant, SystemTime},
-};
+use std::{collections::VecDeque, sync::Arc, time::Instant};
 
 #[derive(Debug)]
 pub struct SamplePoint {
@@ -35,12 +32,9 @@ pub fn points(
 ) -> impl Iterator<Item = SamplePoint> + '_ {
     let start = history.partition_point(|s| Some(s.at) <= after);
     history.range(start..).filter_map(move |sample| {
-        Some(SamplePoint {
-            readings: sample.process_history.get(key)?,
-            group: sample.process_history.group(key),
-            at: sample.at,
-            time: sample.local_time.clone(),
-        })
+        sample
+            .process_history
+            .sample_point(key, sample.at, &sample.local_time)
     })
 }
 
@@ -63,16 +57,63 @@ pub struct Readings {
     pub write_bytes_sec: Option<f32>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Member {
+    pub key: ProcessKey,
+    pub name: Arc<str>,
+    pub readings: Readings,
+}
+
+#[derive(Debug)]
+struct Identity {
+    key: ProcessKey,
+    name: Arc<str>,
+}
+
 // 历史中每个进程最多保留约 600 份读数。用 NaN 在帧内标记缺测的浮点数，
 // 查询时还原成 Option，既保留有效的零，也避免为每项额外存储标志位。
 #[derive(Debug)]
 struct Point {
-    pid: u32,
-    started: SystemTime,
+    identity: Arc<Identity>,
+    preorder: u32,
     cpu_percent: f32,
     memory_bytes: Option<u64>,
     read_bytes_sec: f32,
     write_bytes_sec: f32,
+}
+
+impl Point {
+    fn readings(&self) -> Readings {
+        let valid = |v: f32| (v.is_finite() && v >= 0.0).then_some(v);
+        Readings {
+            cpu_percent: valid(self.cpu_percent),
+            memory_bytes: self.memory_bytes,
+            read_bytes_sec: valid(self.read_bytes_sec),
+            write_bytes_sec: valid(self.write_bytes_sec),
+        }
+    }
+}
+
+// 规范化后的父链已断环。深度优先编号让任意子树占用连续的区间，
+// 无需为每层祖先保存一份成员列表，也不必在查询时重建进程树。
+fn preorder(parents: &[Option<usize>]) -> Vec<u32> {
+    let mut children = vec![Vec::new(); parents.len()];
+    let mut stack = Vec::new();
+    for (i, &parent) in parents.iter().enumerate() {
+        if let Some(parent) = parent {
+            children[parent].push(i);
+        } else {
+            stack.push(i);
+        }
+    }
+    let mut positions = vec![0; parents.len()];
+    let mut next = 0;
+    while let Some(i) = stack.pop() {
+        positions[i] = next;
+        next += 1;
+        stack.append(&mut children[i]);
+    }
+    positions
 }
 
 // 只为非叶节点额外存储合计。索引指向同帧的原始进程，既不重复保存完整
@@ -122,34 +163,43 @@ impl GroupPoint {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Frame {
-    points: Box<[Point]>,
-    groups: Box<[GroupPoint]>,
+    points: Arc<[Point]>,
+    groups: Arc<[GroupPoint]>,
 }
 
 impl Frame {
     pub fn capture(processes: &[Process]) -> Self {
+        Self::default().capture_next(processes)
+    }
+
+    /// 只从前一帧复用未变的名称与身份。新帧不引用旧帧，记录过期后可独立释放。
+    pub fn capture_next(&self, processes: &[Process]) -> Self {
         // 与实时进程树一致，未核实身份的后代仍参与本帧合计，但不能单独查询。
         let (_, parents) = process_group::prepare(processes);
         let mut usage: Vec<_> = processes.iter().map(Usage::from).collect();
         Usage::aggregate(&mut usage, &parents);
-        let mut order: Vec<_> = processes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| Some((p.key.pid, p.key.started?, i)))
-            .collect();
-        order.sort_unstable();
+        let positions = preorder(&parents);
+        let mut order: Vec<_> = (0..processes.len()).collect();
+        order.sort_unstable_by_key(|&i| processes[i].key.pid);
         let mut points = Vec::with_capacity(order.len());
         let mut groups = Vec::new();
-        for (pid, started, i) in order {
+        for i in order {
             let p = &processes[i];
-            if usage[i].members > 1 {
+            if p.key.started.is_some() && usage[i].members > 1 {
                 groups.push(GroupPoint::new(points.len(), usage[i]));
             }
+            let identity = match self.find(p.key) {
+                Some(old) if old.identity.name.as_ref() == p.name => old.identity.clone(),
+                _ => Arc::new(Identity {
+                    key: p.key,
+                    name: Arc::from(p.name.as_str()),
+                }),
+            };
             points.push(Point {
-                pid,
-                started,
+                identity,
+                preorder: positions[i],
                 cpu_percent: p.cpu_percent.unwrap_or(f32::NAN),
                 memory_bytes: p.memory_bytes,
                 read_bytes_sec: p.read_bytes_sec.unwrap_or(f32::NAN),
@@ -157,35 +207,65 @@ impl Frame {
             });
         }
         Self {
-            points: points.into_boxed_slice(),
-            groups: groups.into_boxed_slice(),
+            points: points.into(),
+            groups: groups.into(),
         }
     }
 
     fn group(&self, key: ProcessKey) -> Option<Group> {
+        key.started?;
         let i = self
             .groups
-            .binary_search_by_key(&(key.pid, key.started?), |group| {
-                let p = &self.points[group.index];
-                (p.pid, p.started)
-            })
+            .binary_search_by_key(&key.pid, |group| self.points[group.index].identity.key.pid)
             .ok()?;
-        Some(self.groups[i].expand())
+        let group = &self.groups[i];
+        (self.points[group.index].identity.key == key).then(|| group.expand())
+    }
+
+    fn find(&self, key: ProcessKey) -> Option<&Point> {
+        let i = self
+            .points
+            .binary_search_by_key(&key.pid, |p| p.identity.key.pid)
+            .ok()?;
+        let point = &self.points[i];
+        (point.identity.key == key).then_some(point)
     }
 
     pub fn get(&self, key: ProcessKey) -> Option<Readings> {
-        let i = self
-            .points
-            .binary_search_by_key(&(key.pid, key.started?), |p| (p.pid, p.started))
-            .ok()?;
-        let p = &self.points[i];
-        let valid = |v: f32| (v.is_finite() && v >= 0.0).then_some(v);
-        Some(Readings {
-            cpu_percent: valid(p.cpu_percent),
-            memory_bytes: p.memory_bytes,
-            read_bytes_sec: valid(p.read_bytes_sec),
-            write_bytes_sec: valid(p.write_bytes_sec),
+        key.started?;
+        Some(self.find(key)?.readings())
+    }
+
+    pub fn sample_point(&self, key: ProcessKey, at: Instant, time: &str) -> Option<SamplePoint> {
+        Some(SamplePoint {
+            readings: self.get(key)?,
+            group: self.group(key),
+            at,
+            time: time.to_owned(),
         })
+    }
+
+    /// 按当帧的父子关系提取本进程和全部后代，每项只取成员自身的读数。
+    pub fn members(&self, root: ProcessKey) -> Vec<Member> {
+        let Some(point) = self.find(root).filter(|_| root.started.is_some()) else {
+            return Vec::new();
+        };
+        let count = self.group(root).map_or(1, |g| g.members);
+        let start = point.preorder as usize;
+        let range = start..start + count;
+        let mut members = Vec::with_capacity(count);
+        for p in self
+            .points
+            .iter()
+            .filter(|p| range.contains(&(p.preorder as usize)))
+        {
+            members.push(Member {
+                key: p.identity.key,
+                name: p.identity.name.clone(),
+                readings: p.readings(),
+            });
+        }
+        members
     }
 }
 
@@ -193,7 +273,7 @@ impl Frame {
 mod tests {
     use super::*;
     use crate::model::{ProcessState, history::Rankings};
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     fn process(pid: u32) -> Process {
         Process {
@@ -218,6 +298,68 @@ mod tests {
             parent_pid: Some(parent),
             ..process(pid)
         }
+    }
+
+    #[test]
+    fn members_use_the_original_subtree_and_individual_values_even_across_pid_reuse() {
+        let root = process(8);
+        let mut middle = child(2, 8);
+        middle.name = "old.exe".into();
+        let leaf = child(3, 2);
+        let sibling = child(1, 8);
+        let frame = Frame::capture(&[
+            leaf.clone(),
+            root.clone(),
+            process(5),
+            child(6, 5),
+            middle.clone(),
+            sibling,
+        ]);
+        let copy = frame.clone();
+        assert!(Arc::ptr_eq(&frame.points, &copy.points));
+        assert!(Arc::ptr_eq(&frame.groups, &copy.groups));
+        let mut reused = middle.clone();
+        reused.key.started = Some(SystemTime::UNIX_EPOCH + Duration::from_nanos(100));
+        reused.name = "new.exe".into();
+        reused.cpu_percent = Some(88.0);
+        let later = frame.capture_next(&[reused.clone(), root.clone(), leaf.clone()]);
+        let current = later.members(root.key);
+        // 更早启动的 PID 3 不属于复用 PID 的新进程。
+        assert_eq!(current.len(), 2);
+        assert_eq!(current[0].name.as_ref(), "new.exe");
+        assert_eq!(current[0].readings.cpu_percent, Some(88.0));
+        assert!(later.members(middle.key).is_empty());
+        assert!(frame.members(reused.key).is_empty());
+
+        drop(frame);
+        let rows = copy.members(root.key);
+        assert_eq!(
+            rows.iter().map(|m| m.key.pid).collect::<Vec<_>>(),
+            [1, 2, 3, 8]
+        );
+        assert_eq!(rows[1].name.as_ref(), "old.exe");
+        assert_eq!(rows[1].readings.cpu_percent, Some(2.0));
+        assert_eq!(rows[3].readings.cpu_percent, Some(8.0));
+        assert_eq!(copy.members(middle.key).len(), 2);
+        assert_eq!(copy.members(leaf.key).len(), 1);
+        assert_eq!(copy.members(process(5).key).len(), 2);
+        assert!(Arc::ptr_eq(&rows[3].name, &current[1].name));
+    }
+
+    #[test]
+    fn identity_reuse_does_not_pin_previous_frames_or_replace_older_names() {
+        let mut p = process(1);
+        let first = Frame::capture(std::slice::from_ref(&p));
+        let second = first.capture_next(std::slice::from_ref(&p));
+        assert_eq!(Arc::strong_count(&first.points), 1);
+        assert!(Arc::ptr_eq(
+            &first.points[0].identity,
+            &second.points[0].identity
+        ));
+        p.name = "renamed.exe".into();
+        let third = second.capture_next(std::slice::from_ref(&p));
+        assert_eq!(third.members(p.key)[0].name.as_ref(), "renamed.exe");
+        assert_eq!(second.members(p.key)[0].name.as_ref(), "worker.exe");
     }
 
     #[test]
@@ -280,7 +422,13 @@ mod tests {
         leaf.cpu_percent = Some(f32::NAN);
         leaf.read_bytes_sec = None;
         let frame = Frame::capture(&[root.clone(), unknown.clone(), leaf]);
-        assert_eq!(frame.points.len(), 2);
+        let rows = frame.members(root.key);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].key, unknown.key);
+        assert_eq!(rows[0].readings.cpu_percent, None);
+        assert_eq!(rows[0].readings.write_bytes_sec, Some(0.0));
+        assert_eq!(rows[1].readings.read_bytes_sec, None);
+        assert!(frame.members(unknown.key).is_empty());
         assert_eq!(frame.groups.len(), 1);
         assert_eq!(frame.get(unknown.key), None);
         assert_eq!(frame.group(unknown.key), None);
@@ -307,6 +455,8 @@ mod tests {
             assert_eq!(group.members, 2);
             assert_eq!(group.readings.memory_bytes, Some(u64::MAX));
             assert_eq!(group.readings.write_bytes_sec, Some(f32::MAX));
+            assert_eq!(frame.members(process(2).key).len(), 2);
+            assert_eq!(frame.members(process(3).key).len(), 1);
             data.reverse();
         }
     }
@@ -322,6 +472,8 @@ mod tests {
         assert_eq!(frame.groups.len(), 9999);
         assert_eq!(frame.group(process(1).key).unwrap().members, 10_000);
         assert_eq!(frame.group(process(10_000).key), None);
+        assert_eq!(frame.members(process(2).key).len(), 9_999);
+        assert!(std::mem::size_of::<Point>() <= 40);
         assert!(std::mem::size_of::<GroupPoint>() <= 48);
     }
 
@@ -364,7 +516,7 @@ mod tests {
         warmup.read_bytes_sec = None;
         let data = [unknown, partial, warmup];
         let frame = Frame::capture(&data);
-        assert_eq!(frame.points.len(), 2);
+        assert!(frame.members(data[0].key).is_empty());
         assert_eq!(frame.get(data[0].key), None);
         assert_eq!(
             frame.get(data[1].key),

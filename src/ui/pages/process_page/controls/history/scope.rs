@@ -1,12 +1,19 @@
-use super::{History, Point, Scope, Theme, row, segment, strong};
+use super::{History, Point, Scope, Theme, ranking, row, segment, strong};
 use egui::{Align2, FontId, Rect, Ui, vec2};
+use std::time::Instant;
 
 pub(super) fn members(point: &Point) -> usize {
     point.group.as_ref().map_or(1, |g| g.members)
 }
 
 impl History {
-    pub(super) fn scope_switch(&mut self, ui: &mut Ui, t: Theme, compact: bool) {
+    pub(super) fn scope_switch(
+        &mut self,
+        ui: &mut Ui,
+        t: Theme,
+        compact: bool,
+        mark: Option<Instant>,
+    ) -> Option<Instant> {
         let bar = row(ui, if compact { 30.0 } else { 34.0 });
         let narrow = bar.width() < 560.0;
         let width = if narrow { 62.0 } else { 78.0 };
@@ -36,7 +43,7 @@ impl History {
         }
 
         let window = self.window();
-        let Some(last) = window.last() else { return };
+        let last = window.last()?;
         let peak = window.iter().map(members).max().unwrap_or(1);
         let count = members(last);
         let note = match self.scope {
@@ -54,6 +61,30 @@ impl History {
             t.secondary,
         );
         if self.scope == Scope::Group {
+            let at = mark.unwrap_or(last.at);
+            let enabled = window.binary_search_by_key(&at, |s| s.at).is_ok();
+            let tip = if !enabled {
+                "原时刻不在当前区间内，可单击曲线选择其他时刻"
+            } else if mark.is_some() {
+                "查看标记时刻的成员排行"
+            } else {
+                "查看最后一次采样的成员排行，也可单击曲线选择时刻"
+            };
+            let button =
+                Rect::from_center_size(bar.right_center() - vec2(48.0, 0.0), vec2(96.0, 28.0));
+            if ranking::button(
+                ui,
+                t,
+                button,
+                egui_phosphor::regular::LIST_NUMBERS,
+                "成员排行",
+                enabled.then_some(t.blue),
+            )
+            .on_hover_text(tip)
+            .clicked()
+            {
+                return Some(at);
+            }
             let partial = window
                 .iter()
                 .filter_map(|s| s.group.as_ref())
@@ -68,13 +99,15 @@ impl History {
             let font = strong(12.5);
             let color = if partial { t.amber } else { t.muted };
             let label = p.layout_no_wrap(hint.into(), font, color);
-            if bar.right() - note.right() >= label.size().x + 8.0 {
+            let edge = button.left_center() - vec2(12.0, 0.0);
+            if edge.x - note.right() >= label.size().x + 8.0 {
                 p.galley(
-                    bar.right_center() - vec2(label.size().x, label.size().y / 2.0),
+                    edge - vec2(label.size().x, label.size().y / 2.0),
                     label,
                     color,
                 );
             }
         }
+        None
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+mod member_ranking;
 use crate::{
     actions::tests::actual_key,
     model::{history::Rankings, process_history::Frame},

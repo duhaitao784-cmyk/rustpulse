@@ -86,7 +86,7 @@ impl Metric {
         }
     }
 
-    fn value(self, r: Readings) -> Option<f64> {
+    pub(super) fn value(self, r: Readings) -> Option<f64> {
         match self {
             Self::Cpu => r.cpu_percent.map(f64::from),
             Self::Memory => r.memory_bytes.map(|b| b as f64),

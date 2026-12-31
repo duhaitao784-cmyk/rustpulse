@@ -140,6 +140,61 @@ fn clicking_an_exited_alert_replays_only_the_original_process_and_returns_to_the
 }
 
 #[test]
+fn group_members_follow_the_frozen_alert_time_even_after_live_history_expires() {
+    let mut w = Window::open(crate::INITIAL_SIZE);
+    let mut event = memory_event(&mut w);
+    event.status = Status::Recovered;
+    // 子进程 PID 被复用，整组峰值也移到后来的采样。打开排行仍须定位提醒时刻。
+    let mut next = sample();
+    next.sample.at = event.triggered + Duration::from_secs(30);
+    next.sample.local_time = "09:26:11".into();
+    next.processes[1].parent_pid = Some(event.key.pid);
+    next.processes[1].key.started = event.key.started.map(|at| at + Duration::from_nanos(100));
+    next.processes[1].name = "replacement.exe".into();
+    next.processes[1].memory_bytes = Some(7 << 30);
+    next.sample.process_history = Frame::capture(&next.processes);
+    w.app.update_data(Ok(next));
+    report(&mut w, &event, Duration::from_secs(30));
+    w.key(Key::Num5, Modifiers::CTRL);
+    w.click("已结束");
+    w.click("chrome.exe");
+    w.draw(vec![]);
+
+    let mut later = sample();
+    later.sample.at = event.triggered + WINDOW + Duration::from_secs(31);
+    w.app.update_data(Ok(later));
+    assert_eq!(w.app.live.history.len(), 1);
+    w.click("进程组");
+    w.click("成员排行");
+    w.draw(vec![]);
+    assert!(w.visible("replacement.exe").is_none());
+    w.click("Code.exe");
+    w.draw(vec![]);
+    assert!(w.visible("进程回溯").is_some());
+    assert!(
+        w.visible("选中时刻  09:25:41  ·  内存  512.0 MiB")
+            .is_some()
+    );
+    assert!(w.visible("峰值  512.0 MiB").is_some());
+    w.key(Key::Escape, Modifiers::NONE);
+    w.draw(vec![]);
+    assert!(w.visible("Code.exe").is_some());
+    // 背后的提醒时长也是 15 秒，点击最上层的时间范围按钮。
+    let short = w.labels.iter().rev().find(|(s, _)| s == "15 秒").unwrap().1;
+    w.click_at(short.center(), PointerButton::Primary);
+    assert!(w.visible("replacement.exe").is_some());
+    w.click("读取 I/O");
+    w.click("返回曲线");
+    w.draw(vec![]);
+    assert!(w.visible("选中时刻  09:25:41  ·  内存  3.50 GiB").is_some());
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.visible("进程回溯").is_none());
+    event.status = Status::Active;
+    report(&mut w, &event, WINDOW + Duration::from_secs(31));
+    assert!(w.visible("暂无已结束的提醒").is_some());
+}
+
+#[test]
 fn an_expired_trigger_can_still_open_the_process_samples_that_remain() {
     let mut w = Window::open(crate::MIN_SIZE);
     let event = memory_event(&mut w);

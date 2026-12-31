@@ -2,15 +2,20 @@ use super::{Metric, Scope, Series, scope::members};
 use crate::{model::MAX_SAMPLE_GAP, ui::theme::Theme};
 use egui::{Align2, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+pub(super) struct Cursor {
+    pub verified: bool,
+    pub mark: Option<std::time::Instant>,
+    pub reviewing: bool,
+}
+
 pub(super) fn show(
     ui: &Ui,
     t: Theme,
     area: Rect,
     data: &Series<'_>,
     seconds: u64,
-    verified: bool,
-    mark: Option<std::time::Instant>,
-) {
+    cursor: Cursor,
+) -> Option<std::time::Instant> {
     let p = ui.painter();
     let color = data.metric.color(t);
     let show_count =
@@ -83,7 +88,7 @@ pub(super) fn show(
         );
     }
     data.draw(p, chart, seconds, color);
-    if let Some(mark) = mark
+    if let Some(mark) = cursor.mark
         && let Some(sample) = data.samples.iter().find(|s| s.at == mark)
     {
         let x = chart.right() - chart.width() * data.age(sample) / seconds as f32;
@@ -95,7 +100,7 @@ pub(super) fn show(
         }
     }
     if data.peak.is_none() {
-        let label = if !verified {
+        let label = if !cursor.verified {
             "无法核实进程启动时间，未记录历史"
         } else {
             "所选时段暂无有效读数"
@@ -108,28 +113,38 @@ pub(super) fn show(
         );
         p.galley(chart.center() - text.size() * 0.5, text, t.secondary);
         if data.scope == Scope::Single {
-            return;
+            return None;
         }
     }
+    let group = data.scope == Scope::Group;
     let response = ui.interact(
         timeline.expand(3.0),
         ui.make_persistent_id("process-plot"),
-        Sense::hover(),
+        if group {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        },
     );
-    let Some(pos) = response.hover_pos() else {
-        return;
-    };
+    let pos = response
+        .interact_pointer_pos()
+        .or_else(|| response.hover_pos())?;
     let target = ((chart.right() - pos.x) / chart.width()).clamp(0.0, 1.0) * seconds as f32;
-    let Some(sample) = data.samples.iter().min_by(|a, b| {
+    let sample = data.samples.iter().min_by(|a, b| {
         (data.age(a) - target)
             .abs()
             .total_cmp(&(data.age(b) - target).abs())
-    }) else {
-        return;
-    };
+    })?;
     let age = data.age(sample);
     if (age - target).abs() > MAX_SAMPLE_GAP.as_secs_f32() / 2.0 {
-        return;
+        return None;
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::Crosshair);
+    if group && (response.clicked() || response.dragged() || response.drag_stopped()) {
+        return Some(sample.at);
+    }
+    if cursor.reviewing && cursor.mark == Some(sample.at) {
+        return None;
     }
     let x = chart.right() - chart.width() * age / seconds as f32;
     p.vline(x, timeline.y_range(), Stroke::new(1.0, color));
@@ -138,7 +153,16 @@ pub(super) fn show(
         p.circle_filled(point, 5.0, t.panel);
         p.circle_filled(point, 3.5, color);
     }
-    let response = response.on_hover_cursor(egui::CursorIcon::Crosshair);
+    // 定格后四项读数已显示在顶部。简短提示避免遮挡下方成员排行。
+    if cursor.reviewing {
+        let value = data.metric.reading(sample, data.scope).formatted();
+        response.on_hover_text(format!(
+            "{}  ·  {}  {value}",
+            sample.time,
+            data.metric.label()
+        ));
+        return None;
+    }
     egui::Tooltip::for_widget(&response)
         .at_pointer()
         .gap(12.0)
@@ -162,6 +186,7 @@ pub(super) fn show(
                             ui.end_row();
                         }
                     });
+                ui.weak("单击曲线查看成员排行");
             } else {
                 ui.monospace(&sample.time);
                 for metric in Metric::ALL {
@@ -170,6 +195,7 @@ pub(super) fn show(
                 }
             }
         });
+    None
 }
 
 /// 与资源曲线共用时间轴。只在连续采样间画阶梯，留出漏采空档。

@@ -22,6 +22,7 @@ impl Replay {
             seconds: WINDOW.as_secs(),
             ..Default::default()
         };
+        history.retain_frames(live, until);
         // 短命进程可能只有一个工作集读数，此时还无法计算 CPU 占比。
         if request.at.is_none()
             && history
