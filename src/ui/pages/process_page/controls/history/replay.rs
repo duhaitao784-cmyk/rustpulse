@@ -14,6 +14,7 @@ pub struct Replay {
 impl Replay {
     pub fn new(request: ReplayRequest, live: &LiveView, until: Option<Instant>) -> Self {
         let mut history = History {
+            scope: request.scope,
             samples: process_history::snapshot(&live.history, request.key, until),
             metric: match request.metric {
                 alerts::Metric::Cpu => Metric::Cpu,

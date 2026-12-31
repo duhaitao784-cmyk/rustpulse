@@ -1,6 +1,7 @@
 use super::{AlertsPage, Rules, Theme};
+use crate::model::alerts::{Limits, Scope};
 use crate::ui::{
-    components::{action, icon, modal, row},
+    components::{action, icon, modal, row, segment},
     theme::{serif, strong},
 };
 use egui::{
@@ -9,7 +10,14 @@ use egui::{
 use egui_phosphor::regular as icons;
 
 pub(super) struct Editor {
-    rules: Rules,
+    scope: Scope,
+    single: Draft,
+    group: Draft,
+    desktop: bool,
+}
+
+struct Draft {
+    limits: Limits,
     cpu: String,
     memory: String,
     seconds: String,
@@ -20,7 +28,9 @@ impl AlertsPage {
     pub fn settings(&mut self, ctx: &Context, t: Theme) -> Option<(Rules, bool)> {
         let editor = self.editor.as_mut()?;
         let bounds = ctx.content_rect();
-        let dialog = modal(ctx, t, "alert-settings", 21).show(ctx, |ui| {
+        let compact = bounds.height() < 490.0;
+        let margin = if compact { 14 } else { 21 };
+        let dialog = modal(ctx, t, "alert-settings", margin).show(ctx, |ui| {
             ui.set_width((bounds.width() - 76.0).min(545.0));
             ui.spacing_mut().item_spacing.y = 0.0;
             let head = row(ui, 31.0);
@@ -40,22 +50,39 @@ impl AlertsPage {
             );
             let restore =
                 Rect::from_center_size(head.right_center() - vec2(43.0, 0.0), vec2(86.0, 28.0));
-            if button(ui, t, restore, "恢复默认", false).clicked() {
-                *editor = Editor::new(Rules::default());
+            if button(ui, t, restore, "恢复默认", false)
+                .on_hover_text("同时重置单进程、进程组规则和后台通知，应用后生效。")
+                .clicked()
+            {
+                *editor = Editor::new(Rules::default(), editor.scope);
                 ctx.request_repaint();
             }
-            ui.add_space(9.0);
+            ui.add_space(if compact { 5.0 } else { 11.0 });
+            editor.tabs(ui, t);
+            ui.add_space(4.0);
             ScrollArea::vertical()
                 .id_salt("alert-settings-content")
-                .max_height((bounds.height() - 175.0).max(155.0))
+                .max_height(bounds.height() - if compact { 182.0 } else { 218.0 })
                 .auto_shrink([false, true])
-                .show(ui, |ui| editor.fields(ui, t));
+                .show(ui, |ui| editor.fields(ui, t, compact));
             let settings = editor.values();
-            let hint = row(ui, 37.0);
+            let hint = row(ui, if compact { 28.0 } else { 37.0 });
+            let hidden;
             let (message, color) = match settings {
-                Err(error) => (error, t.danger),
-                Ok(rules) if !rules.cpu_enabled && !rules.memory_enabled => {
-                    ("两项检测均已关闭，应用后将停止新提醒。", t.amber)
+                Err((scope, error)) if scope != editor.scope => {
+                    hidden = format!("请检查「{}」设置。{error}", scope.label());
+                    (hidden.as_str(), t.danger)
+                }
+                Err((_, error)) => (error, t.danger),
+                Ok(rules) if !rules.enabled() => {
+                    ("两套规则均已关闭，应用后将停止新提醒。", t.amber)
+                }
+                Ok(rules) if !rules.limits(editor.scope).enabled() => (
+                    "开启 CPU 或内存检测后，即可设置对应阈值和持续时间。",
+                    t.muted,
+                ),
+                Ok(_) if editor.scope == Scope::Group => {
+                    ("按组累加内存工作集，共享内存可能重复计入。", t.muted)
                 }
                 _ => (
                     "任一指标达到阈值并持续指定时间后提醒，恢复前不重复提示。",
@@ -69,7 +96,7 @@ impl AlertsPage {
                 FontId::proportional(13.0),
                 color,
             );
-            ui.add_space(6.0);
+            ui.add_space(if compact { 4.0 } else { 6.0 });
             let footer = row(ui, 36.0);
             let right = footer.right_center();
             let cancel = Rect::from_center_size(right - vec2(287.0, 0.0), vec2(76.0, 36.0));
@@ -98,6 +125,15 @@ impl AlertsPage {
         if dialog.should_close() {
             self.editor = None;
         } else if let Some(choice) = dialog.inner {
+            if let Some((rules, _)) = choice {
+                self.scope = if rules.group.enabled()
+                    && (editor.scope == Scope::Group || !rules.single.enabled())
+                {
+                    Scope::Group
+                } else {
+                    Scope::Single
+                };
+            }
             self.editor = None;
             ctx.request_repaint();
             return choice;
@@ -107,62 +143,136 @@ impl AlertsPage {
 }
 
 impl Editor {
-    pub(super) fn new(rules: Rules) -> Self {
+    pub(super) fn new(rules: Rules, scope: Scope) -> Self {
         Self {
-            cpu: rules.cpu_percent.to_string(),
-            memory: rules.memory_mib.to_string(),
-            seconds: rules.seconds.to_string(),
-            rules,
+            scope,
+            single: Draft::new(rules.single),
+            group: Draft::new(rules.group),
+            desktop: rules.desktop,
         }
     }
 
-    fn values(&self) -> Result<Rules, &'static str> {
-        let mut rules = self.rules;
-        if rules.cpu_enabled {
-            rules.cpu_percent = self
+    fn values(&self) -> Result<Rules, (Scope, &'static str)> {
+        Ok(Rules {
+            single: self.single.values().map_err(|e| (Scope::Single, e))?,
+            group: self.group.values().map_err(|e| (Scope::Group, e))?,
+            desktop: self.desktop,
+        })
+    }
+
+    fn tabs(&mut self, ui: &mut Ui, t: Theme) {
+        let bar = row(ui, 34.0);
+        let rail = Rect::from_min_size(bar.min, vec2(162.0, bar.height()));
+        ui.painter().rect_filled(rail, 9, t.rail);
+        for (i, scope) in [Scope::Single, Scope::Group].into_iter().enumerate() {
+            let area = Rect::from_min_size(
+                rail.min + vec2(3.0 + i as f32 * 78.0, 3.0),
+                vec2(78.0, 28.0),
+            );
+            let selected = (scope == self.scope).then_some(t.accent);
+            if segment(ui, t, area, ("alert-scope", scope), scope.label(), selected).clicked() {
+                self.scope = scope;
+                ui.ctx().request_repaint();
+            }
+        }
+        let hint = match self.scope {
+            Scope::Single => "按每个进程自身的占用独立检测",
+            Scope::Group => "按主进程及其全部后代的合计占用检测",
+        };
+        ui.painter().text(
+            bar.right_center(),
+            Align2::RIGHT_CENTER,
+            hint,
+            FontId::proportional(13.0),
+            t.secondary,
+        );
+    }
+
+    fn fields(&mut self, ui: &mut Ui, t: Theme, compact: bool) {
+        let draft = match self.scope {
+            Scope::Single => &mut self.single,
+            Scope::Group => &mut self.group,
+        };
+        draft.fields(ui, t, compact, self.scope);
+        let rect = row(ui, if compact { 40.0 } else { 63.0 });
+        let left = rect.left_center() + vec2(21.0, 0.0);
+        switch(ui, t, left, "后台通知", &mut self.desktop);
+        ui.painter().text(
+            left + vec2(31.0, 0.0),
+            Align2::LEFT_CENTER,
+            "后台通知",
+            strong(15.0),
+            t.fg,
+        );
+        ui.painter().text(
+            rect.right_center(),
+            Align2::RIGHT_CENTER,
+            "单进程和进程组共用此开关",
+            FontId::proportional(13.0),
+            t.secondary,
+        );
+    }
+}
+
+impl Draft {
+    fn new(limits: Limits) -> Self {
+        Self {
+            cpu: limits.cpu_percent.to_string(),
+            memory: limits.memory_mib.to_string(),
+            seconds: limits.seconds.to_string(),
+            limits,
+        }
+    }
+
+    fn values(&self) -> Result<Limits, &'static str> {
+        let mut limits = self.limits;
+        if limits.cpu_enabled {
+            limits.cpu_percent = self
                 .cpu
                 .parse()
                 .ok()
-                .filter(|n| Rules::CPU_RANGE.contains(n))
+                .filter(|n| Limits::CPU_RANGE.contains(n))
                 .ok_or("CPU 阈值请输入 1 至 100 的整数。")?;
         }
-        if rules.memory_enabled {
-            rules.memory_mib = self
+        if limits.memory_enabled {
+            limits.memory_mib = self
                 .memory
                 .parse()
                 .ok()
-                .filter(|n| Rules::MEMORY_RANGE.contains(n))
+                .filter(|n| Limits::MEMORY_RANGE.contains(n))
                 .ok_or("内存阈值请输入 1 至 1048576 MiB 的整数。")?;
         }
-        if rules.cpu_enabled || rules.memory_enabled {
-            rules.seconds = self
+        if limits.enabled() {
+            limits.seconds = self
                 .seconds
                 .parse()
                 .ok()
-                .filter(|n| Rules::SECONDS_RANGE.contains(n))
+                .filter(|n| Limits::SECONDS_RANGE.contains(n))
                 .ok_or("持续时间请输入 3 至 600 秒的整数。")?;
         }
-        Ok(rules)
+        Ok(limits)
     }
 
-    fn fields(&mut self, ui: &mut Ui, t: Theme) {
-        let compact = ui.ctx().content_rect().height() < 450.0;
-        let mut cpu = self.rules.cpu_enabled;
-        let mut memory = self.rules.memory_enabled;
+    fn fields(&mut self, ui: &mut Ui, t: Theme, compact: bool, scope: Scope) {
+        let timing = self.limits.enabled();
+        let memory_presets = match scope {
+            Scope::Single => [("512 MiB", "512"), ("1 GiB", "1024"), ("2 GiB", "2048")],
+            Scope::Group => [("1 GiB", "1024"), ("2 GiB", "2048"), ("4 GiB", "4096")],
+        };
         for (label, unit, input, toggle, choices) in [
             (
                 "CPU 占用",
                 "%",
                 &mut self.cpu,
-                Some(&mut cpu),
+                Some(&mut self.limits.cpu_enabled),
                 [("25%", "25"), ("50%", "50"), ("80%", "80")],
             ),
             (
                 "内存占用",
                 "MiB",
                 &mut self.memory,
-                Some(&mut memory),
-                [("512 MiB", "512"), ("1 GiB", "1024"), ("2 GiB", "2048")],
+                Some(&mut self.limits.memory_enabled),
+                memory_presets,
             ),
             (
                 "持续时间",
@@ -172,7 +282,7 @@ impl Editor {
                 [("5 秒", "5"), ("15 秒", "15"), ("30 秒", "30")],
             ),
         ] {
-            let rect = row(ui, if compact { 46.0 } else { 68.0 });
+            let rect = row(ui, if compact { 44.0 } else { 68.0 });
             let y = rect.center().y;
             let p = ui.painter();
             p.hline(rect.x_range(), rect.bottom(), t.border());
@@ -184,7 +294,7 @@ impl Editor {
                 }
                 None => {
                     icon(p, left, icons::TIMER, 22.0, t.secondary);
-                    true
+                    timing
                 }
             };
             let fg = if enabled { t.fg } else { t.muted };
@@ -236,7 +346,7 @@ impl Editor {
                     ui.ctx().request_repaint();
                 }
             }
-            let id = ui.make_persistent_id(("alert-setting", label));
+            let id = ui.make_persistent_id(("alert-setting", scope, label));
             let border = if ui.memory(|m| m.has_focus(id)) {
                 Stroke::new(1.0, t.accent)
             } else {
@@ -273,25 +383,6 @@ impl Editor {
                 );
             }
         }
-        self.rules.cpu_enabled = cpu;
-        self.rules.memory_enabled = memory;
-        let rect = row(ui, if compact { 44.0 } else { 63.0 });
-        let left = rect.left_center() + vec2(21.0, 0.0);
-        switch(ui, t, left, "后台通知", &mut self.rules.desktop);
-        ui.painter().text(
-            left + vec2(31.0, 0.0),
-            Align2::LEFT_CENTER,
-            "后台通知",
-            strong(15.0),
-            t.fg,
-        );
-        ui.painter().text(
-            rect.right_center(),
-            Align2::RIGHT_CENTER,
-            "窗口在后台时发送系统通知",
-            FontId::proportional(13.0),
-            t.secondary,
-        );
     }
 }
 
@@ -342,4 +433,25 @@ fn button(ui: &Ui, t: Theme, rect: Rect, label: &str, primary: bool) -> egui::Re
         if primary { t.bg } else { t.fg },
     );
     click
+}
+
+#[test]
+fn invalid_hidden_fields_block_both_scopes_until_fixed_or_disabled() {
+    let mut editor = Editor::new(Rules::default(), Scope::Group);
+    editor.group.limits.memory_enabled = true;
+    editor.group.memory = "0".into();
+    editor.scope = Scope::Single;
+    editor.single.cpu = "80".into();
+    assert_eq!(editor.values().unwrap_err().0, Scope::Group);
+    editor.group.memory = "1024".into();
+    editor.group.seconds = "5".into();
+    editor.scope = Scope::Group;
+    editor.single.seconds = "601".into();
+    assert_eq!(editor.values().unwrap_err().0, Scope::Single);
+    editor.single.seconds = "30".into();
+    editor.group.cpu = "101".into();
+    let rules = editor.values().unwrap();
+    assert_eq!((rules.single.cpu_percent, rules.single.seconds), (80, 30));
+    assert_eq!((rules.group.memory_mib, rules.group.seconds), (1024, 5));
+    assert_eq!(rules.group.cpu_percent, Rules::default().group.cpu_percent);
 }

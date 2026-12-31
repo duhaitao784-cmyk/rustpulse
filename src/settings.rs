@@ -1,5 +1,5 @@
 //! 只在明确选择「保存并应用」时写入提醒规则。日报有独立的本机保存开关。
-use crate::model::alerts::Rules;
+use crate::model::alerts::{Limits, Rules};
 use std::{
     fs,
     io::{self, Write},
@@ -36,12 +36,24 @@ fn parse(text: &str) -> Option<Rules> {
             return None;
         }
     }
+    let limits = |prefix: &str| {
+        let field = |name: &str| fields.get(format!("{prefix}{name}").as_str());
+        Some(Limits {
+            cpu_enabled: field("cpu_enabled")?.parse().ok()?,
+            cpu_percent: field("cpu_percent")?.parse().ok()?,
+            memory_enabled: field("memory_enabled")?.parse().ok()?,
+            memory_mib: field("memory_mib")?.parse().ok()?,
+            seconds: field("seconds")?.parse().ok()?,
+        })
+    };
     let rules = Rules {
-        cpu_enabled: fields.get("cpu_enabled")?.parse().ok()?,
-        cpu_percent: fields.get("cpu_percent")?.parse().ok()?,
-        memory_enabled: fields.get("memory_enabled")?.parse().ok()?,
-        memory_mib: fields.get("memory_mib")?.parse().ok()?,
-        seconds: fields.get("seconds")?.parse().ok()?,
+        single: limits("")?,
+        // 旧版没有进程组字段。只要出现一个，就要求整套字段齐全，避免应用残缺配置。
+        group: if fields.keys().any(|key| key.starts_with("group_")) {
+            limits("group_")?
+        } else {
+            Rules::default().group
+        },
         desktop: fields.get("desktop")?.parse().ok()?,
     };
     rules.valid().then_some(rules)
@@ -55,16 +67,22 @@ fn store(file: &Path, rules: Rules) -> io::Result<()> {
     if !rules.valid() {
         return Err(io::Error::other("提醒设置无效"));
     }
-    let Rules {
-        cpu_enabled,
-        cpu_percent,
-        memory_enabled,
-        memory_mib,
-        seconds,
-        desktop,
-    } = rules;
+    let encode = |prefix: &str, limits: Limits| {
+        format!(
+            "{prefix}cpu_enabled={}\n{prefix}cpu_percent={}\n\
+             {prefix}memory_enabled={}\n{prefix}memory_mib={}\n{prefix}seconds={}\n",
+            limits.cpu_enabled,
+            limits.cpu_percent,
+            limits.memory_enabled,
+            limits.memory_mib,
+            limits.seconds
+        )
+    };
     let text = format!(
-        "cpu_enabled={cpu_enabled}\ncpu_percent={cpu_percent}\nmemory_enabled={memory_enabled}\nmemory_mib={memory_mib}\nseconds={seconds}\ndesktop={desktop}\n"
+        "{}desktop={}\n{}",
+        encode("", rules.single),
+        rules.desktop,
+        encode("group_", rules.group)
     );
     replace(file, text.as_bytes())
 }
@@ -92,6 +110,26 @@ fn data_directory_is_beside_the_running_executable() {
 }
 
 #[test]
+fn legacy_alert_settings_keep_their_limits_and_leave_group_detection_off() {
+    let old = "cpu_enabled=false\ncpu_percent=76\nmemory_enabled=true\nmemory_mib=8192\nseconds=90\ndesktop=false\n";
+    let rules = parse(old).unwrap();
+    assert_eq!(
+        rules.single,
+        Limits {
+            cpu_enabled: false,
+            cpu_percent: 76,
+            memory_enabled: true,
+            memory_mib: 8192,
+            seconds: 90,
+        }
+    );
+    assert!(!rules.desktop);
+    assert_eq!(rules.group, Rules::default().group);
+    assert!(!rules.group.cpu_enabled && !rules.group.memory_enabled);
+    assert!(parse(&format!("{old}group_seconds=30")).is_none());
+}
+
+#[test]
 fn saved_rules_round_trip_replace_and_reject_invalid_or_partial_values() {
     let dir = std::env::temp_dir().join(format!(
         "rustpulse 测试-{}-{}",
@@ -100,15 +138,28 @@ fn saved_rules_round_trip_replace_and_reject_invalid_or_partial_values() {
     ));
     let file = dir.join("alerts.ini");
     let rules = Rules {
-        cpu_enabled: false,
-        memory_mib: 2456,
-        seconds: 60,
-        ..Rules::default()
+        single: Limits {
+            cpu_enabled: false,
+            memory_mib: 2456,
+            seconds: 60,
+            ..Rules::default().single
+        },
+        group: Limits {
+            cpu_enabled: true,
+            cpu_percent: 75,
+            memory_enabled: false,
+            memory_mib: 8192,
+            seconds: 30,
+        },
+        desktop: false,
     };
     assert_eq!(read(&file).unwrap(), Rules::default());
     assert!(!dir.exists());
     store(&file, Rules::default()).unwrap();
     store(&file, rules).unwrap();
+    let mut invalid = rules;
+    invalid.group.seconds = 2;
+    assert!(store(&file, invalid).is_err());
     assert_eq!(read(&file).unwrap(), rules);
     let saved = fs::read_to_string(&file).unwrap();
     fs::remove_file(file).unwrap();
@@ -117,5 +168,17 @@ fn saved_rules_round_trip_replace_and_reject_invalid_or_partial_values() {
     assert!(parse(&saved.replace("seconds=60", "seconds=0")).is_none());
     assert!(parse(&saved.replace("cpu_percent=50", "cpu_percent=101")).is_none());
     assert!(parse(&saved.replace("memory_mib=2456", "memory_mib=0")).is_none());
+    for (key, invalid) in [
+        ("group_cpu_enabled", "yes"),
+        ("group_cpu_percent", "101"),
+        ("group_memory_enabled", "1"),
+        ("group_memory_mib", "0"),
+        ("group_seconds", "601"),
+    ] {
+        let line = saved.lines().find(|s| s.starts_with(key)).unwrap();
+        assert!(parse(&saved.replace(line, "")).is_none());
+        assert!(parse(&saved.replace(line, &format!("{key}={invalid}"))).is_none());
+        assert!(parse(&format!("{saved}{line}")).is_none());
+    }
     assert!(parse(&(saved + "seconds=5")).is_none());
 }

@@ -156,14 +156,11 @@ impl Icon {
         };
         self.0.uFlags = NIF_INFO | NIF_REALTIME;
         self.0.dwInfoFlags = NIIF_WARNING | NIIF_RESPECT_QUIET_TIME;
-        self.0.szInfoTitle = wide(&format!(
-            "RustPulse · {} 持续高占用{extra}",
-            event.metric.label()
-        ));
+        self.0.szInfoTitle = wide(&format!("RustPulse · {}{extra}", event.title()));
         self.0.szInfo = wide(&format!(
-            "{}  ·  PID {}\n{} 达 {}，已持续 {} 秒。按 Ctrl+5 查看记录。",
+            "{}  ·  {}\n{} 达 {}，已持续 {} 秒。按 Ctrl+5 查看记录。",
             event.name.chars().take(48).collect::<String>(),
-            event.key.pid,
+            event.identity(),
             event.metric.label(),
             event.metric.display(event.value),
             event.duration.as_secs(),

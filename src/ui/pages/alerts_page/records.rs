@@ -1,4 +1,4 @@
-use super::{Alert, AlertsPage, Metric, Status, Theme, duration_label, style};
+use super::{Alert, AlertsPage, Metric, Scope, Status, Theme, duration_label, style};
 use crate::{
     model::{alerts::NotificationResult, history::WINDOW},
     ui::{
@@ -36,13 +36,20 @@ impl Filter {
 }
 
 impl AlertsPage {
+    pub(super) fn includes(&self, event: &Alert) -> bool {
+        self.filter.includes(event.status) && (!self.groups_only || event.scope == Scope::Group)
+    }
+
     pub(super) fn records(
         &mut self,
         ui: &mut Ui,
         t: Theme,
         paused: bool,
     ) -> Option<(Metric, Instant)> {
-        let narrow = ui.available_width() < 810.0;
+        let has_groups = self.report.rules.group.enabled()
+            || self.groups_only
+            || self.report.events.iter().any(|e| e.scope == Scope::Group);
+        let narrow = ui.available_width() < if has_groups { 900.0 } else { 810.0 };
         let short = ui.available_height() < 200.0;
         let header = if short {
             44.0
@@ -61,18 +68,22 @@ impl AlertsPage {
         let title = p.text(
             pos2(l, y),
             Align2::LEFT_CENTER,
-            "提醒记录",
+            if has_groups && area.width() < 430.0 {
+                "记录"
+            } else {
+                "提醒记录"
+            },
             strong(17.0),
             t.fg,
         );
-        let total = self.report.events.len();
-        let active = self
-            .report
-            .events
-            .iter()
-            .filter(|e| e.status == Status::Active)
-            .count();
-        if area.width() >= 575.0 {
+        if area.width() >= if has_groups { 680.0 } else { 575.0 } {
+            let subset = self
+                .report
+                .events
+                .iter()
+                .filter(|e| !self.groups_only || e.scope == Scope::Group);
+            let total = subset.clone().count();
+            let active = subset.filter(|e| e.status == Status::Active).count();
             p.text(
                 title.right_center() + vec2(15.0, 0.0),
                 Align2::LEFT_CENTER,
@@ -82,6 +93,51 @@ impl AlertsPage {
             );
         }
         let tabs = Rect::from_center_size(pos2(r - 101.0, y), vec2(202.0, 34.0));
+        if has_groups {
+            let group =
+                Rect::from_center_size(tabs.left_center() - vec2(57.0, 0.0), vec2(94.0, 32.0));
+            let click =
+                action(ui, group, "only-group-alerts").on_hover_text("只显示进程组的提醒记录");
+            let ink = if self.groups_only {
+                t.accent
+            } else {
+                t.secondary
+            };
+            if self.groups_only || click.hovered() || click.has_focus() {
+                p.rect_filled(
+                    group,
+                    7,
+                    if self.groups_only {
+                        t.accent.gamma_multiply(0.1)
+                    } else {
+                        t.surface
+                    },
+                );
+            }
+            icon(
+                p,
+                group.left_center() + vec2(14.0, 0.0),
+                if self.groups_only {
+                    icons::CHECK_SQUARE
+                } else {
+                    icons::SQUARE
+                },
+                17.0,
+                ink,
+            );
+            p.text(
+                group.center() + vec2(10.0, 0.0),
+                Align2::CENTER_CENTER,
+                "仅进程组",
+                strong(13.0),
+                ink,
+            );
+            if click.clicked() {
+                self.groups_only = !self.groups_only;
+                self.scroll_to_latest = true;
+                ui.ctx().request_repaint();
+            }
+        }
         p.rect_filled(tabs, 9, t.rail);
         for (index, (kind, label)) in [
             (Filter::All, "全部"),
@@ -111,7 +167,7 @@ impl AlertsPage {
             .report
             .events
             .iter()
-            .filter(|e| self.filter.includes(e.status))
+            .filter(|e| self.includes(e))
             .collect();
         let footer_height = if short { 30.0 } else { 39.0 };
         let mut body = Rect::from_min_max(
@@ -123,6 +179,8 @@ impl AlertsPage {
             "保留本次运行中最近 100 条已结束的提醒"
         } else if paused {
             "点击记录看进程，点击「回溯」看整机。两者都会恢复刷新"
+        } else if has_groups {
+            "点击记录查看对应的单进程或整组曲线，点击「回溯」查看整机"
         } else if narrow {
             "点击记录查看进程曲线，点击「回溯」查看整机曲线"
         } else {
@@ -145,9 +203,12 @@ impl AlertsPage {
 
         if entries.is_empty() {
             self.scrolled = false;
-            let disabled = !self.report.rules.cpu_enabled && !self.report.rules.memory_enabled;
+            let disabled = !self.report.rules.enabled()
+                || (self.groups_only && !self.report.rules.group.enabled());
             let (message, tip) = if self.report.error.is_some() {
                 ("采集暂时中断", "等待读数恢复后重新计时")
+            } else if self.groups_only && disabled {
+                ("进程组提醒已关闭", "可在「提醒设置」中启用进程组检测")
             } else if disabled {
                 ("资源检测已关闭", "点击「提醒设置」开启 CPU 或内存检测")
             } else if self.filter == Filter::Finished {
@@ -155,7 +216,11 @@ impl AlertsPage {
             } else {
                 (
                     "暂无持续高占用提醒",
-                    "单个进程达到阈值并持续足够长时，会在这里提醒你",
+                    if has_groups {
+                        "持续达到设定阈值后，提醒将显示在这里"
+                    } else {
+                        "单个进程达到阈值并持续足够长时，会在这里提醒你"
+                    },
                 )
             };
             let center = body.center();
@@ -243,6 +308,7 @@ impl AlertsPage {
                         Some(Review::Process) => {
                             self.replay = Some(ReplayRequest {
                                 key: event.key,
+                                scope: event.scope,
                                 name: event.name.to_string(),
                                 metric: event.metric,
                                 at: Some(event.triggered),
@@ -263,6 +329,7 @@ pub(super) fn status(t: Theme, state: Status) -> (&'static str, Color32) {
         Status::Active => ("持续中", t.danger),
         Status::Recovered => ("已恢复", t.green),
         Status::Exited => ("已退出", t.muted),
+        Status::GroupEnded => ("组已解散", t.muted),
         Status::Interrupted => ("采集中断", t.amber),
         Status::RuleChanged => ("规则变更", t.muted),
     }
@@ -303,24 +370,39 @@ fn draw_event(
     };
     let replay = record.clicked().then_some(Review::Process);
     record.on_hover_text(format!(
-        "{}  ·  PID {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}{delivery}\n点击查看此进程最近 10 分钟内的性能历史",
+        "{}  ·  {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}{delivery}\n点击查看{}最近 10 分钟内的性能历史",
         event.name,
-        event.key.pid,
+        event.identity(),
         event.time,
         metric.label(),
         value,
         threshold,
         peak,
         duration,
-        state
+        state,
+        event.scope.label()
     ));
     p.hline(l..=r - 18.0, rect.bottom(), t.border());
     let at = pos2(l + 16.0, if narrow { y - 22.0 } else { y });
     process_icon(p, at, &event.name, t, Some(32.0));
     let mut name =
         egui::text::LayoutJob::simple_singleline(event.name.to_string(), strong(14.0), t.fg);
-    let end = r - if narrow { 170.0 } else { 649.0 };
+    let mut end = r - if narrow { 170.0 } else { 649.0 };
     let start = l + 43.0;
+    if event.scope == Scope::Group {
+        let badge = p.layout_no_wrap(
+            format!("进程组 · {} 个", event.members),
+            strong(11.5),
+            t.blue,
+        );
+        let rect = Rect::from_center_size(
+            pos2(end - badge.size().x / 2.0 - 6.0, at.y - 11.0),
+            vec2(badge.size().x + 12.0, 21.0),
+        );
+        p.rect_filled(rect, 5, t.blue.gamma_multiply(0.11));
+        p.galley(rect.center() - badge.size() * 0.5, badge, t.blue);
+        end = rect.left() - 7.0;
+    }
     name.wrap = egui::text::TextWrapping::truncate_at_width((end - start).max(1.0));
     let name = p.layout_job(name);
     p.galley(pos2(start, at.y - 11.0 - name.size().y / 2.0), name, t.fg);
@@ -416,7 +498,7 @@ fn draw_event(
             ui.make_persistent_id(("alert-history", event.id)),
             egui::Sense::hover(),
         )
-        .on_hover_text("触发时刻已超出 10 分钟。点击记录仍可查看此进程保留的采样。");
+        .on_hover_text("触发时刻已超出 10 分钟。点击记录仍可查看保留的采样。");
         p.text(
             button.center(),
             Align2::CENTER_CENTER,

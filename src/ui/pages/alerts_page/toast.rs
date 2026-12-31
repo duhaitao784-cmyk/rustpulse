@@ -66,7 +66,7 @@ impl AlertsPage {
                     t.amber.gamma_multiply(0.14),
                 );
                 icon(p, at, icons::BELL_RINGING, 21.0, t.amber);
-                let title = format!("{} 持续高占用", event.metric.label());
+                let title = event.title();
                 let heading = p.text(
                     at + vec2(28.0, 0.0),
                     Align2::LEFT_CENTER,
@@ -94,7 +94,7 @@ impl AlertsPage {
                 let pid = p.text(
                     rect.right_top() + vec2(-18.0, 67.0),
                     Align2::RIGHT_CENTER,
-                    format!("PID {}", event.key.pid),
+                    event.identity(),
                     FontId::monospace(12.0),
                     t.muted,
                 );

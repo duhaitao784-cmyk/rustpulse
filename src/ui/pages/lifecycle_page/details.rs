@@ -157,6 +157,7 @@ impl LifecyclePage {
                 if self.resources.show(ui, t, &record, live.paused, compact) {
                     self.replay = Some(super::ReplayRequest {
                         key,
+                        scope: crate::model::process_group::Scope::Single,
                         name: record.name.to_string(),
                         metric: crate::model::alerts::Metric::Cpu,
                         at: None,

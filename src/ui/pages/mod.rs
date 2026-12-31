@@ -17,6 +17,7 @@ pub use system_page::SystemPage;
 /// 各个页面只传递原采样的身份和定位点，回溯不查找或操作当前同号进程。
 pub struct ReplayRequest {
     pub key: crate::model::ProcessKey,
+    pub scope: crate::model::process_group::Scope,
     pub name: String,
     pub metric: crate::model::alerts::Metric,
     pub at: Option<std::time::Instant>,

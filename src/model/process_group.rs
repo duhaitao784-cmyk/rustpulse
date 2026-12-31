@@ -2,6 +2,22 @@
 use super::Process;
 use std::collections::HashMap;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Scope {
+    #[default]
+    Single,
+    Group,
+}
+
+impl Scope {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Single => "单进程",
+            Self::Group => "进程组",
+        }
+    }
+}
+
 /// 进程树还会用 PID 索引核对折叠状态。
 pub fn prepare(data: &[Process]) -> (HashMap<u32, usize>, Vec<Option<usize>>) {
     let by_pid: HashMap<_, _> = data

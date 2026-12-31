@@ -130,6 +130,7 @@ pub(super) fn show(
             if click.clicked() {
                 replay = Some(ReplayRequest {
                     key: process.key,
+                    scope: crate::model::process_group::Scope::Single,
                     name: process.name.to_string(),
                     metric,
                     at: Some(sample.at),

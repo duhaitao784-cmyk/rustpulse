@@ -4,9 +4,9 @@ mod toast;
 
 use super::{Page, ReplayRequest};
 use crate::{
-    model::alerts::{Alert, Leader, Metric, Report, Rules, Status},
+    model::alerts::{Alert, Leader, Limits, Metric, Report, Rules, Scope, Status},
     ui::{
-        components::{Resource, header_button, icon, page_title, panel, row, status_chip},
+        components::{Resource, header_button, icon, page_title, panel, row, segment, status_chip},
         theme::{Theme, strong},
     },
 };
@@ -24,12 +24,19 @@ pub struct AlertsPage {
     editor: Option<Editor>,
     replay: Option<ReplayRequest>,
     filter: records::Filter,
+    scope: Scope,
+    groups_only: bool,
     scroll_to_latest: bool,
     scrolled: bool,
 }
 
 impl AlertsPage {
     pub fn update(&mut self, report: Report) {
+        if !report.rules.group.enabled() {
+            self.scope = Scope::Single;
+        } else if !report.rules.single.enabled() {
+            self.scope = Scope::Group;
+        }
         // 后台累积的已结束提醒可能已超过保留数量，使用仍能查看的最新记录。
         if let Some(event) = report.events.first()
             && event.id > self.report.last_id
@@ -53,6 +60,12 @@ impl AlertsPage {
 
     pub fn reveal_latest(&mut self) {
         self.filter = records::Filter::All;
+        self.groups_only = false;
+        if let Some(event) = self.report.events.first()
+            && self.report.rules.limits(event.scope).enabled()
+        {
+            self.scope = event.scope;
+        }
         self.scroll_to_latest = true;
     }
 
@@ -108,7 +121,7 @@ impl AlertsPage {
                 .events
                 .iter()
                 .take_while(|e| e.id > self.seen)
-                .all(|e| self.filter.includes(e.status))
+                .all(|e| self.includes(e))
         {
             self.seen = self.report.last_id;
             self.toast = None;
@@ -121,15 +134,45 @@ impl AlertsPage {
         let rules = self.report.rules;
         let (state, fg) = if self.report.error.is_some() {
             ("采集异常", t.danger)
-        } else if !rules.cpu_enabled && !rules.memory_enabled {
+        } else if !rules.enabled() {
             ("已关闭", t.muted)
         } else if self.report.at.is_none() {
             ("等待采样", t.muted)
         } else {
             ("检测中", t.green)
         };
-        status_chip(p, title, state, None, fg);
-        if top.width() >= 645.0 {
+        let both = rules.group.enabled() && rules.single.enabled();
+        let offset = if both { 178.0 } else { 0.0 };
+        if !both || top.width() >= 528.0 {
+            status_chip(p, title, state, None, fg);
+        }
+        if both {
+            let tabs =
+                Rect::from_center_size(top.right_center() - vec2(211.0, 0.0), vec2(162.0, 34.0));
+            p.rect_filled(tabs, 9, t.rail);
+            for (i, scope) in [Scope::Single, Scope::Group].into_iter().enumerate() {
+                let area = Rect::from_min_size(
+                    tabs.min + vec2(3.0 + 78.0 * i as f32, 3.0),
+                    vec2(78.0, 28.0),
+                );
+                let selected = (self.scope == scope).then_some(t.accent);
+                if segment(
+                    ui,
+                    t,
+                    area,
+                    ("alert-leader", scope),
+                    scope.label(),
+                    selected,
+                )
+                .on_hover_text("切换上方占用概览，两套规则仍同时检测")
+                .clicked()
+                {
+                    self.scope = scope;
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+        if top.width() >= 645.0 + offset {
             let mode = if rules.desktop {
                 "后台系统通知已开启"
             } else {
@@ -137,7 +180,7 @@ impl AlertsPage {
             };
             let time = self.report.time.as_deref().unwrap_or("—");
             let details = p.text(
-                top.right_center() - vec2(132.0, 0.0),
+                top.right_center() - vec2(132.0 + offset, 0.0),
                 Align2::RIGHT_CENTER,
                 format!("{mode}    ·    {time}"),
                 FontId::proportional(13.0),
@@ -167,7 +210,7 @@ impl AlertsPage {
         )
         .clicked()
         {
-            self.editor = Some(Editor::new(rules));
+            self.editor = Some(Editor::new(rules, self.scope));
             ui.ctx().request_repaint();
         }
     }
@@ -175,9 +218,15 @@ impl AlertsPage {
     fn card(&self, ui: &Ui, t: Theme, area: Rect, metric: Metric, small: bool) {
         let p = ui.painter();
         panel(p, area, t);
-        let rules = self.report.rules;
+        let rules = self.report.rules.limits(self.scope);
         let limit = metric.limit(rules);
-        let leader = self.report.leaders[metric as usize].as_ref();
+        let group = self.scope == Scope::Group;
+        let leaders = if group {
+            &self.report.group_leaders
+        } else {
+            &self.report.leaders
+        };
+        let leader = leaders[metric as usize].as_ref();
         let (glyph, color) = style(metric, t);
         let fg = if limit.is_some() { color } else { t.muted };
         let y = if small {
@@ -187,7 +236,11 @@ impl AlertsPage {
         };
         let l = area.left() + 19.0;
         let r = area.right() - 19.0;
-        let name = if small {
+        let name = if group && (small || area.width() < 410.0) {
+            format!("进程组 {}", metric.label())
+        } else if group {
+            format!("进程组 {} 最高占用", metric.label())
+        } else if small {
             format!("{} 最高", metric.label())
         } else {
             format!("{} 最高占用", metric.label())
@@ -213,7 +266,7 @@ impl AlertsPage {
         );
         if small {
             p.text(
-                pos2(l + 109.0, y),
+                pos2(l + if group { 126.0 } else { 109.0 }, y),
                 Align2::LEFT_CENTER,
                 value,
                 strong(14.0),
@@ -272,11 +325,23 @@ impl AlertsPage {
                 label,
                 t.secondary,
             );
+            let id_font = FontId::monospace(12.0);
+            let mut id = format!("PID {}", leader.pid);
+            if group {
+                let full = format!("{id}  ·  共 {} 个", leader.members);
+                if p.layout_no_wrap(full.clone(), id_font.clone(), t.muted)
+                    .size()
+                    .x
+                    <= bounds.width()
+                {
+                    id = full;
+                }
+            }
             p.text(
                 bounds.right_bottom() - vec2(0.0, 13.0),
                 Align2::RIGHT_CENTER,
-                format!("PID {}", leader.pid),
-                FontId::monospace(12.0),
+                id,
+                id_font,
                 t.muted,
             );
             ui.interact(
@@ -285,8 +350,20 @@ impl AlertsPage {
                 egui::Sense::hover(),
             )
             .on_hover_text(format!(
-                "单进程当前最高占用\n{}  ·  PID {}",
-                leader.name, leader.pid
+                "{}当前最高占用\n{}  ·  PID {}{}",
+                self.scope.label(),
+                leader.name,
+                leader.pid,
+                if group {
+                    let tip = if leader.covered {
+                        "\n同一分支已有提醒，不再重复通知"
+                    } else {
+                        ""
+                    };
+                    format!("\n{} 个成员，包含主进程及其全部后代{tip}", leader.members)
+                } else {
+                    String::new()
+                }
             ));
         }
         let track = Rect::from_min_size(pos2(l, area.top() + 104.0), vec2(r - l, 5.0));
@@ -324,7 +401,7 @@ fn style(metric: Metric, t: Theme) -> (&'static str, Color32) {
 
 fn card_status(
     leader: Option<&Leader>,
-    rules: Rules,
+    rules: Limits,
     limit: Option<f64>,
     t: Theme,
 ) -> (String, Color32) {
@@ -334,6 +411,9 @@ fn card_status(
     let Some(leader) = leader else {
         return ("暂无读数".into(), t.muted);
     };
+    if leader.covered {
+        return ("已合并提醒".into(), t.amber);
+    }
     match leader.duration {
         Some(d) if d.as_secs() >= u64::from(rules.seconds) => {
             (format!("持续超标  {}", duration_label(d)), t.danger)

@@ -68,8 +68,8 @@ git config --local push.followTags true
 - [src/model/process_group.rs](../src/model/process_group.rs) 为实时进程树和历史采样提供相同的父链、断环和自底向上汇总规则，按指标分别累计有效成员数。
 - [src/model/process_history.rs](../src/model/process_history.rs) 按 PID 和完整启动时间查找单进程读数。每帧按已断环的进程树迭代生成深度优先序号，子树起点与成员数确定当时的成员范围。仅为当帧有后代且能核实身份的进程额外保存子树合计。相邻帧复用未变化的名称和身份，旧帧可独立释放。与整机曲线共用采样时间、暂停补齐和 10 分钟淘汰规则。
 - [summary.rs](../src/model/process_history/summary.rs) 汇总单个实例的有效读数，按连续采样的实际间隔估算读写总量。[resources.rs](../src/ui/pages/lifecycle_page/resources.rs) 为当前查看的追踪记录缓存摘要，身份或缓存边界变化时重新计算。
-- [src/model/alerts.rs](../src/model/alerts.rs) 定义规则和记录。[src/monitor/alerts.rs](../src/monitor/alerts.rs) 在合并采样之前，按进程实例和资源检测连续超标、恢复和退出。
-- [src/desktop/win.rs](../src/desktop/win.rs) 在独立线程发送 Windows 后台提醒。[src/settings.rs](../src/settings.rs) 读取、校验和保存提醒规则。
+- [src/model/alerts.rs](../src/model/alerts.rs) 定义两套阈值与提醒记录。[src/monitor/alerts.rs](../src/monitor/alerts.rs) 在合并采样之前，按进程实例、检测范围和资源分别计时。[groups.rs](../src/monitor/alerts/groups.rs) 复用历史帧中的子树合计与深度优先序，按指标排除重复的嵌套提醒。
+- [src/desktop/win.rs](../src/desktop/win.rs) 在独立线程发送 Windows 后台提醒。[src/settings.rs](../src/settings.rs) 读取、校验和保存提醒规则。单进程字段沿用旧键名，进程组的五个字段以 `group_` 开头。旧配置缺少整组字段时使用默认关闭的组规则。
 - [src/monitor/](../src/monitor/) 负责后台线程、进程枚举、速率计算和采样交付。窗口来不及刷新时，后台仅保留一份完整快照和最近 10 分钟的性能记录。
 - [src/model/network.rs](../src/model/network.rs) 定义网络连接和状态。[src/monitor/network/win.rs](../src/monitor/network/win.rs) 读取 Windows 的 IPv4、IPv6 连接表和所属 PID。
 - [src/model/system.rs](../src/model/system.rs) 定义设备配置。[src/monitor/system.rs](../src/monitor/system.rs) 按需采集系统信息，[Windows 实现](../src/monitor/system/win.rs) 补充系统版本、内存、DXGI 显卡和系统盘信息。

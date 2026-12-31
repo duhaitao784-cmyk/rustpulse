@@ -4,6 +4,8 @@ use crate::model::{
 };
 use std::time::SystemTime;
 
+mod group;
+
 fn process(id: u32, cpu: f32, mib: u64) -> Process {
     Process {
         key: ProcessKey {
@@ -30,7 +32,7 @@ fn frame(at: Instant, processes: Vec<Process>) -> Reading {
             local_time: "12:34:56".to_owned(),
             metrics: Metrics::default(),
             rankings: Default::default(),
-            process_history: Default::default(),
+            process_history: crate::model::process_history::Frame::capture(&processes),
         },
         processes,
         network: NetworkSnapshot::empty(),
@@ -38,10 +40,9 @@ fn frame(at: Instant, processes: Vec<Process>) -> Reading {
 }
 
 fn short() -> Rules {
-    Rules {
-        seconds: 3,
-        ..Rules::default()
-    }
+    let mut rules = Rules::default();
+    rules.single.seconds = 3;
+    rules
 }
 
 #[test]
@@ -199,11 +200,10 @@ fn rules_are_independent_and_silencing_desktop_preserves_in_app_alerts() {
     let tick = |i| frame(now + Duration::from_secs(i), vec![process(12, 80.0, 3500)]);
     d.observe(&tick(0));
     d.observe(&tick(1));
-    d.configure(Rules {
-        cpu_enabled: false,
-        desktop: false,
-        ..short()
-    });
+    let mut quiet = short();
+    quiet.single.cpu_enabled = false;
+    quiet.desktop = false;
+    d.configure(quiet);
     for i in 2..=5 {
         assert!(d.observe(&tick(i)).is_none());
     }
@@ -214,10 +214,9 @@ fn rules_are_independent_and_silencing_desktop_preserves_in_app_alerts() {
     assert_eq!(report.events[0].duration.as_secs(), 5);
     d.configure(short());
     assert!(d.observe(&tick(6)).is_none());
-    d.configure(Rules {
-        memory_mib: 4096,
-        ..short()
-    });
+    let mut higher = short();
+    higher.single.memory_mib = 4096;
+    d.configure(higher);
     let leaders = d.take_report().unwrap().leaders;
     assert!(leaders[0].is_some());
     assert!(leaders[1].is_none());

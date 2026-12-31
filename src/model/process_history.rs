@@ -24,6 +24,14 @@ pub struct Group {
     pub known: [usize; 4],
 }
 
+/// 同一帧中 [start, start + usage.members) 即为该组的范围，可用于判断组间嵌套。
+pub struct GroupSample<'a> {
+    pub key: ProcessKey,
+    pub name: &'a str,
+    pub start: usize,
+    pub usage: Group,
+}
+
 /// 只查找原实例。调用方可以从已检查的最后一帧继续，避免悬停期间反复扫描。
 pub fn points(
     history: &VecDeque<Sample>,
@@ -210,6 +218,19 @@ impl Frame {
             points: points.into(),
             groups: groups.into(),
         }
+    }
+
+    /// 沿用捕获时的读数，后台提醒不需要再遍历每个组的全部成员。
+    pub fn groups(&self) -> impl Iterator<Item = GroupSample<'_>> {
+        self.groups.iter().map(|group| {
+            let root = &self.points[group.index];
+            GroupSample {
+                key: root.identity.key,
+                name: &root.identity.name,
+                start: root.preorder as usize,
+                usage: group.expand(),
+            }
+        })
     }
 
     fn group(&self, key: ProcessKey) -> Option<Group> {

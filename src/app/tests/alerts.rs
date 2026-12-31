@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::{
-    alerts::{Alert, Metric, Report, Rules, Status},
+    alerts::{Alert, Limits, Metric, Report, Rules, Scope, Status},
     history::{Rankings, WINDOW},
     process_history::Frame,
 };
@@ -16,6 +16,8 @@ fn memory_event(w: &mut Window) -> Alert {
     let process = &data.processes[0];
     let event = Alert {
         id: 1,
+        scope: Scope::Single,
+        members: 1,
         key: process.key,
         name: process.name.as_str().into(),
         metric: Metric::Memory,
@@ -42,6 +44,133 @@ fn report(w: &mut Window, event: &Alert, elapsed: Duration) {
     });
     w.draw(vec![]);
     w.draw(vec![]);
+}
+
+#[test]
+fn group_and_single_settings_remain_independent_and_restore_together() {
+    for size in [crate::MIN_SIZE, crate::INITIAL_SIZE] {
+        let mut w = Window::open(size);
+        w.click_page(Page::Alerts);
+        w.click("提醒设置");
+        w.draw(vec![]);
+        w.click("25%");
+        w.click("进程组");
+        w.click("CPU 占用");
+        w.click("80%");
+        w.click("内存占用");
+        w.click("2 GiB");
+        w.click("30 秒");
+        w.click("后台通知");
+        w.click("单进程");
+        w.click("5 秒");
+        w.click("进程组");
+        assert_eq!(w.app.alerts.report.rules, Rules::default());
+        w.click("仅本次应用");
+        w.draw(vec![]);
+        let rules = w.app.alerts.report.rules;
+        assert_eq!(
+            rules.single,
+            Limits {
+                cpu_percent: 25,
+                seconds: 5,
+                ..Rules::default().single
+            }
+        );
+        assert_eq!(
+            rules.group,
+            Limits {
+                cpu_percent: 80,
+                seconds: 30,
+                ..Rules::default().single
+            }
+        );
+        assert!(!rules.desktop);
+        assert!(w.visible("仅进程组").is_some());
+        assert!(
+            w.visible(if size == crate::MIN_SIZE {
+                "≥ 80%  ·  30 秒"
+            } else {
+                "≥ 80%  ·  持续 30 秒"
+            })
+            .is_some()
+        );
+        w.click("单进程");
+        assert!(
+            w.visible(if size == crate::MIN_SIZE {
+                "≥ 25%  ·  5 秒"
+            } else {
+                "≥ 25%  ·  持续 5 秒"
+            })
+            .is_some()
+        );
+        w.click("提醒设置");
+        w.draw(vec![]);
+        w.click("恢复默认");
+        w.click("仅本次应用");
+        assert_eq!(w.app.alerts.report.rules, Rules::default());
+    }
+}
+
+#[test]
+fn group_alert_opens_the_marked_group_then_the_exited_member_with_the_filter_intact() {
+    for size in [crate::MIN_SIZE, crate::INITIAL_SIZE] {
+        let mut w = Window::open(size);
+        let mut event = memory_event(&mut w);
+        event.scope = Scope::Group;
+        event.members = 2;
+        event.value = 3584.0;
+        event.status = Status::GroupEnded;
+        let mut later = sample();
+        later.sample.at = event.triggered + Duration::from_secs(1);
+        later.processes.truncate(1);
+        later.sample.process_history = Frame::capture(&later.processes);
+        w.app.update_data(Ok(later));
+        report(&mut w, &event, Duration::from_secs(1));
+        assert!(w.visible("进程组 内存 持续高占用").is_some());
+        w.click("查看提醒");
+        w.draw(vec![]);
+        w.click("仅进程组");
+        w.click("已结束");
+        assert!(w.visible("组已解散").is_some());
+        w.click("进程组 · 2 个");
+        w.draw(vec![]);
+        assert!(w.visible("选中时刻  09:25:41  ·  内存  3.50 GiB").is_some());
+        assert!(w.visible("进程详情").is_none());
+        w.click("成员排行");
+        w.draw(vec![]);
+        w.click("Code.exe");
+        w.draw(vec![]);
+        assert!(
+            w.visible("选中时刻  09:25:41  ·  内存  512.0 MiB")
+                .is_some()
+        );
+        for _ in 0..3 {
+            w.key(Key::Escape, Modifiers::NONE);
+            w.draw(vec![]);
+        }
+        assert!(w.visible("进程回溯").is_none());
+        assert!(w.visible("组已解散").is_some());
+        // 筛选下收到的单进程提醒不能被自动标为已读。
+        let single = Alert {
+            id: 2,
+            scope: Scope::Single,
+            members: 1,
+            name: "another.exe".into(),
+            ..event.clone()
+        };
+        w.app.alerts.update(Report {
+            events: vec![single, event],
+            last_id: 2,
+            ..Default::default()
+        });
+        w.draw(vec![]);
+        w.draw(vec![]);
+        assert_eq!(w.app.alerts.unread(), 1);
+        w.click("查看提醒");
+        w.draw(vec![]);
+        assert!(w.visible("another.exe").is_some());
+        assert_eq!(w.app.alerts.unread(), 0);
+    }
 }
 
 #[test]
@@ -257,9 +386,12 @@ fn session_settings_apply_only_after_confirmation_and_cancel_preserves_them() {
         w.click("仅本次应用");
         assert!(!w.app.alerts.editing());
         let expected = Rules {
-            cpu_enabled: false,
-            memory_mib: 512,
-            seconds: 5,
+            single: Limits {
+                cpu_enabled: false,
+                memory_mib: 512,
+                seconds: 5,
+                ..Rules::default().single
+            },
             desktop: false,
             ..Rules::default()
         };

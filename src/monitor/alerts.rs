@@ -1,19 +1,29 @@
 //! 每次采集立即检测，独立于界面刷新。只跟踪当前超标的进程与指标组合。
 use super::Reading;
 use crate::model::{
-    MAX_SAMPLE_GAP, Process, ProcessKey, Snapshot,
-    alerts::{Alert, Leader, Metric, Notice, Report, Rules, Status},
+    MAX_SAMPLE_GAP, Process, ProcessKey, Sample, Snapshot,
+    alerts::{Alert, Leader, Metric, Notice, Report, Rules, Scope, Status},
 };
 use std::{
     collections::{HashMap, VecDeque},
     time::{Duration, Instant},
 };
 
+mod groups;
 #[cfg(test)]
 mod tests;
 
 const MAX_FINISHED: usize = 100;
-type Track = (ProcessKey, Metric);
+type Track = (ProcessKey, Scope, Metric);
+
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    key: ProcessKey,
+    name: &'a str,
+    members: usize,
+    values: [Option<f64>; 2],
+    covered: [bool; 2],
+}
 
 struct Streak {
     since: Instant,
@@ -31,6 +41,7 @@ pub(super) struct Detector {
     time: Option<String>,
     error: Option<&'static str>,
     leaders: [Option<Leader>; 2],
+    group_leaders: [Option<Leader>; 2],
     dirty: bool,
 }
 
@@ -44,19 +55,24 @@ impl Detector {
     }
 
     pub fn configure(&mut self, rules: Rules) {
-        // 单独修改一条规则或开关桌面通知，不打断另一条规则的连续计时。
-        for metric in Metric::ALL {
-            if metric.limit(rules) != metric.limit(self.rules)
-                || rules.seconds != self.rules.seconds
-            {
-                self.streaks.retain(|&(_, kind), streak| {
-                    if kind != metric {
-                        return true;
-                    }
-                    finish(&mut self.finished, streak, Status::RuleChanged);
-                    false
-                });
-                self.leaders[metric as usize] = None;
+        // 每个范围的持续时间只影响本范围。后台通知开关不改变任何连续计时。
+        for (scope, leaders) in [
+            (Scope::Single, &mut self.leaders),
+            (Scope::Group, &mut self.group_leaders),
+        ] {
+            let old = self.rules.limits(scope);
+            let new = rules.limits(scope);
+            for metric in Metric::ALL {
+                if metric.limit(new) != metric.limit(old) || new.seconds != old.seconds {
+                    self.streaks.retain(|&(_, range, kind), streak| {
+                        if (range, kind) != (scope, metric) {
+                            return true;
+                        }
+                        finish(&mut self.finished, streak, Status::RuleChanged);
+                        false
+                    });
+                    leaders[metric as usize] = None;
+                }
             }
         }
         self.rules = rules;
@@ -78,6 +94,7 @@ impl Detector {
         Some(Report {
             rules: self.rules,
             leaders: self.leaders.clone(),
+            group_leaders: self.group_leaders.clone(),
             events,
             at: self.at,
             time: self.time.clone(),
@@ -93,6 +110,7 @@ impl Detector {
                 self.interrupt();
                 self.error = Some(message);
                 self.leaders = [None, None];
+                self.group_leaders = [None, None];
                 self.time = None;
                 self.at = None;
                 None
@@ -120,28 +138,76 @@ impl Detector {
         self.error = None;
         let mut notice: Option<Notice> = None;
         let mut previous = std::mem::take(&mut self.streaks);
-        let mut leaders: [Option<(&Process, f64)>; 2] = [None, None];
-        for p in &snapshot.processes {
-            if p.key.started.is_none() || p.key.pid == 0 {
+        if self.rules.single.enabled() {
+            let singles = snapshot
+                .processes
+                .iter()
+                .filter(|p| p.key.started.is_some() && p.key.pid != 0)
+                .map(|p| Target {
+                    key: p.key,
+                    name: &p.name,
+                    members: 1,
+                    values: Metric::ALL.map(|m| reading(p, m)),
+                    covered: [false; 2],
+                });
+            self.leaders = self.scan(sample, Scope::Single, singles, &mut previous, &mut notice);
+        }
+        if self.rules.group.enabled() {
+            let groups = groups::targets(sample, self.rules.group, &previous);
+            self.group_leaders =
+                self.scan(sample, Scope::Group, groups, &mut previous, &mut notice);
+        }
+        // 仅剩未匹配的实例。组根还在但失去最后一个子进程时，单进程规则照常运行。
+        for ((key, scope, _), mut streak) in previous {
+            if streak.alert.is_none() {
                 continue;
             }
+            let current = snapshot.processes.iter().find(|p| p.key.pid == key.pid);
+            let status = match current {
+                Some(p) if p.key.started.is_none() => Status::Interrupted,
+                Some(p) if p.key == key && scope == Scope::Group => Status::GroupEnded,
+                _ => Status::Exited,
+            };
+            finish(&mut self.finished, &mut streak, status);
+        }
+        notice
+    }
+
+    fn scan<'a>(
+        &mut self,
+        sample: &Sample,
+        scope: Scope,
+        targets: impl Iterator<Item = Target<'a>>,
+        previous: &mut HashMap<Track, Streak>,
+        notice: &mut Option<Notice>,
+    ) -> [Option<Leader>; 2] {
+        let limits = self.rules.limits(scope);
+        let at = sample.at;
+        let mut leaders: [Option<(Target, f64)>; 2] = [None, None];
+        for target in targets {
             for metric in Metric::ALL {
-                let Some(limit) = metric.limit(self.rules) else {
+                let Some(limit) = metric.limit(limits) else {
                     continue;
                 };
-                let key = (p.key, metric);
+                let index = metric as usize;
+                let key = (target.key, scope, metric);
                 let prior = previous.remove(&key);
-                let Some(value) = reading(p, metric) else {
+                let Some(value) = target.values[index] else {
                     if let Some(mut streak) = prior {
                         finish(&mut self.finished, &mut streak, Status::Interrupted);
                     }
                     continue;
                 };
-                let leader = &mut leaders[metric as usize];
+                let leader = &mut leaders[index];
                 if leader.is_none_or(|(old, high)| {
-                    value > high || (value == high && p.key.pid < old.key.pid)
+                    value > high || (value == high && target.key.pid < old.key.pid)
                 }) {
-                    *leader = Some((p, value));
+                    *leader = Some((target, value));
+                }
+                // 被同一分支的提醒覆盖期间不累计计时，避免负载移到另一子组后
+                // 把上一子组的超标时长算给父组。
+                if target.covered[index] {
+                    continue;
                 }
                 if value < limit {
                     if let Some(mut streak) = prior {
@@ -159,12 +225,14 @@ impl Detector {
                 if let Some(alert) = &mut streak.alert {
                     alert.duration = duration;
                     alert.peak = streak.peak;
-                } else if duration >= Duration::from_secs(self.rules.seconds.into()) {
+                } else if duration >= Duration::from_secs(limits.seconds.into()) {
                     self.last_id += 1;
                     let event = Alert {
                         id: self.last_id,
-                        key: p.key,
-                        name: p.name.as_str().into(),
+                        key: target.key,
+                        name: target.name.into(),
+                        scope,
+                        members: target.members,
                         metric,
                         limit,
                         time: sample.local_time.clone(),
@@ -179,10 +247,10 @@ impl Detector {
                             .unwrap_or_default(),
                     };
                     if self.rules.desktop {
-                        match &mut notice {
+                        match notice {
                             Some(batch) => batch.count += 1,
                             None => {
-                                notice = Some(Notice {
+                                *notice = Some(Notice {
                                     first: event.clone(),
                                     count: 1,
                                 })
@@ -194,36 +262,21 @@ impl Detector {
                 self.streaks.insert(key, streak);
             }
         }
-        // 整个进程消失和 PID 已复用都结束原实例，不能把持续时间转给新进程。
-        for ((key, _), mut streak) in previous {
-            let unknown = snapshot
-                .processes
-                .iter()
-                .any(|p| p.key.pid == key.pid && p.key.started.is_none());
-            finish(
-                &mut self.finished,
-                &mut streak,
-                if unknown {
-                    Status::Interrupted
-                } else {
-                    Status::Exited
-                },
-            );
-        }
-        self.leaders = Metric::ALL.map(|metric| {
+        Metric::ALL.map(|metric| {
             let (p, value) = leaders[metric as usize]?;
             let duration = self
                 .streaks
-                .get(&(p.key, metric))
+                .get(&(p.key, scope, metric))
                 .map(|s| at.duration_since(s.since));
             Some(Leader {
-                name: p.name.clone(),
+                name: p.name.to_owned(),
                 pid: p.key.pid,
+                members: p.members,
+                covered: p.covered[metric as usize],
                 value,
                 duration,
             })
-        });
-        notice
+        })
     }
 }
 

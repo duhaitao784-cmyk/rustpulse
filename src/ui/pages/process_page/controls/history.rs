@@ -23,11 +23,7 @@ use egui::{Align2, Context, FontId, Rect, Ui, pos2, vec2};
 use series::{Metric, Series};
 use std::{collections::VecDeque, time::Instant};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Scope {
-    Single,
-    Group,
-}
+pub(super) use crate::model::process_group::Scope;
 
 /// 只读回溯和实时窗口共用曲线与读数，历史记录没有实时进程的操作入口。
 struct Dialog<'a> {

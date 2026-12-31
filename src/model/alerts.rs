@@ -1,5 +1,6 @@
 //! 规则和事件只保存检测所需的读数，不依赖进程列表的排序和筛选。
 use super::ProcessKey;
+pub use super::process_group::Scope;
 use std::{
     ops::RangeInclusive,
     sync::{Arc, OnceLock},
@@ -8,33 +9,69 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rules {
+    pub single: Limits,
+    pub group: Limits,
+    pub desktop: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
     pub cpu_enabled: bool,
     pub cpu_percent: u8,
     pub memory_enabled: bool,
     pub memory_mib: u32,
     pub seconds: u16,
-    pub desktop: bool,
 }
 
 impl Default for Rules {
     fn default() -> Self {
-        Self {
+        let single = Limits {
             cpu_enabled: true,
             cpu_percent: 50,
             memory_enabled: true,
             memory_mib: 2048,
             seconds: 15,
+        };
+        Self {
+            single,
+            group: Limits {
+                cpu_enabled: false,
+                memory_enabled: false,
+                memory_mib: 4096,
+                ..single
+            },
             desktop: true,
         }
     }
 }
 
 impl Rules {
+    pub fn limits(self, scope: Scope) -> Limits {
+        match scope {
+            Scope::Single => self.single,
+            Scope::Group => self.group,
+        }
+    }
+
+    pub fn valid(self) -> bool {
+        self.single.valid() && self.group.valid()
+    }
+
+    pub fn enabled(self) -> bool {
+        self.single.enabled() || self.group.enabled()
+    }
+}
+
+impl Limits {
     pub const CPU_RANGE: RangeInclusive<u8> = 1..=100;
     pub const MEMORY_RANGE: RangeInclusive<u32> = 1..=1_048_576;
     pub const SECONDS_RANGE: RangeInclusive<u16> = 3..=600;
 
-    pub fn valid(self) -> bool {
+    pub fn enabled(self) -> bool {
+        self.cpu_enabled || self.memory_enabled
+    }
+
+    fn valid(self) -> bool {
         Self::CPU_RANGE.contains(&self.cpu_percent)
             && Self::MEMORY_RANGE.contains(&self.memory_mib)
             && Self::SECONDS_RANGE.contains(&self.seconds)
@@ -58,7 +95,7 @@ impl Metric {
     }
 
     /// CPU 采用整机百分比，内存采用 MiB。比较时不使用显示层的四舍五入值。
-    pub fn limit(self, rules: Rules) -> Option<f64> {
+    pub fn limit(self, rules: Limits) -> Option<f64> {
         match self {
             Self::Cpu => rules.cpu_enabled.then_some(f64::from(rules.cpu_percent)),
             Self::Memory => rules.memory_enabled.then_some(f64::from(rules.memory_mib)),
@@ -88,6 +125,7 @@ pub enum Status {
     Active,
     Recovered,
     Exited,
+    GroupEnded,
     Interrupted,
     RuleChanged,
 }
@@ -104,6 +142,9 @@ pub struct Alert {
     pub id: u64,
     pub key: ProcessKey,
     pub name: Arc<str>,
+    pub scope: Scope,
+    /// 触发时的进程数。后续成员变化只更新峰值和持续时间。
+    pub members: usize,
     pub metric: Metric,
     pub limit: f64,
     pub triggered: Instant,
@@ -116,10 +157,31 @@ pub struct Alert {
     pub notification: Arc<OnceLock<NotificationResult>>,
 }
 
+impl Alert {
+    pub fn title(&self) -> String {
+        let prefix = if self.scope == Scope::Group {
+            "进程组 "
+        } else {
+            ""
+        };
+        format!("{prefix}{} 持续高占用", self.metric.label())
+    }
+
+    pub fn identity(&self) -> String {
+        match self.scope {
+            Scope::Single => format!("PID {}", self.key.pid),
+            Scope::Group => format!("PID {}  ·  触发时 {} 个进程", self.key.pid, self.members),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Leader {
     pub name: String,
     pub pid: u32,
+    pub members: usize,
+    /// 有嵌套组已在提醒，仍展示真实最高读数。
+    pub covered: bool,
     pub value: f64,
     pub duration: Option<Duration>,
 }
@@ -128,6 +190,7 @@ pub struct Leader {
 pub struct Report {
     pub rules: Rules,
     pub leaders: [Option<Leader>; 2],
+    pub group_leaders: [Option<Leader>; 2],
     pub events: Vec<Alert>,
     pub at: Option<Instant>,
     pub time: Option<String>,
