@@ -7,6 +7,7 @@ use crate::model::{
 use std::sync::Arc;
 
 mod applications;
+mod history;
 mod snapshots;
 
 fn memory_event(w: &mut Window) -> Alert {
@@ -22,7 +23,7 @@ fn memory_event(w: &mut Window) -> Alert {
         .parse::<chrono::DateTime<chrono::FixedOffset>>()
         .unwrap();
     let trigger = Arc::new(AlertSnapshot {
-        at: data.sample.at,
+        at: Some(data.sample.at),
         wall_at,
         value: 3072.0,
         readings: data.sample.process_history.get(process.key).unwrap(),
@@ -30,7 +31,7 @@ fn memory_event(w: &mut Window) -> Alert {
         top: Vec::new(),
     });
     let mut peak = (*trigger).clone();
-    peak.at -= Duration::from_secs(5);
+    peak.at = peak.at.map(|at| at - Duration::from_secs(5));
     peak.wall_at -= Duration::from_secs(5);
     peak.value = 3584.0;
     peak.readings.memory_bytes = Some(3584 << 20);
@@ -59,7 +60,7 @@ fn report(w: &mut Window, event: &Alert, elapsed: Duration) {
     w.app.alerts.update(Report {
         events: vec![event.clone()],
         last_id: event.id,
-        at: Some(event.trigger.at + elapsed),
+        at: Some(event.trigger.at.unwrap() + elapsed),
         time: Some(event.trigger.time()),
         ..Default::default()
     });
@@ -142,7 +143,7 @@ fn group_alert_opens_the_marked_group_then_the_exited_member_with_the_filter_int
         Arc::make_mut(&mut event.trigger).value = 3584.0;
         event.status = Status::GroupEnded;
         let mut later = sample();
-        later.sample.at = event.trigger.at + Duration::from_secs(1);
+        later.sample.at = event.trigger.at.unwrap() + Duration::from_secs(1);
         later.processes.truncate(1);
         later.sample.process_history = Frame::capture(&later.processes);
         w.app.update_data(Ok(later));
@@ -257,7 +258,7 @@ fn clicking_an_exited_alert_replays_only_the_original_process_and_returns_to_the
         let mut event = memory_event(&mut w);
         event.status = Status::Exited;
         let mut newer = sample();
-        newer.sample.at = event.trigger.at + Duration::from_secs(1);
+        newer.sample.at = event.trigger.at.unwrap() + Duration::from_secs(1);
         newer.processes[0].key.started = event.key.started.map(|at| at + Duration::from_nanos(100));
         newer.processes[0].memory_bytes = Some(9 << 30);
         newer.sample.process_history = Frame::capture(&newer.processes);
@@ -299,7 +300,7 @@ fn group_members_follow_the_frozen_alert_time_even_after_live_history_expires() 
     event.status = Status::Recovered;
     // 子进程 PID 被复用，整组峰值也移到后来的采样。打开排行仍须定位提醒时刻。
     let mut next = sample();
-    next.sample.at = event.trigger.at + Duration::from_secs(30);
+    next.sample.at = event.trigger.at.unwrap() + Duration::from_secs(30);
     next.sample.local_time = "09:26:11".into();
     next.processes[1].parent_pid = Some(event.key.pid);
     next.processes[1].key.started = event.key.started.map(|at| at + Duration::from_nanos(100));
@@ -314,7 +315,7 @@ fn group_members_follow_the_frozen_alert_time_even_after_live_history_expires() 
     w.draw(vec![]);
 
     let mut later = sample();
-    later.sample.at = event.trigger.at + WINDOW + Duration::from_secs(31);
+    later.sample.at = event.trigger.at.unwrap() + WINDOW + Duration::from_secs(31);
     w.app.update_data(Ok(later));
     assert_eq!(w.app.live.history.len(), 1);
     w.click("进程组");
@@ -353,7 +354,7 @@ fn an_expired_trigger_can_still_open_the_process_samples_that_remain() {
     let event = memory_event(&mut w);
     let elapsed = WINDOW + Duration::from_secs(1);
     let mut newer = sample();
-    newer.sample.at = event.trigger.at + elapsed;
+    newer.sample.at = event.trigger.at.unwrap() + elapsed;
     newer.sample.local_time = "09:35:42".into();
     newer.processes[0].memory_bytes = Some(4 << 30);
     newer.sample.process_history = Frame::capture(&newer.processes);

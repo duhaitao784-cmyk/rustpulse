@@ -26,7 +26,7 @@ fn first_peak_can_precede_notification_and_a_higher_peak_replaces_only_that_snap
     assert_eq!(initial.trigger.value, 60.);
     assert_eq!(initial.trigger.readings.memory_bytes, Some(103 << 20));
     assert_eq!(initial.peak.time(), "23:59:59");
-    assert_eq!(initial.peak.at, base + Duration::from_secs(1));
+    assert_eq!(initial.peak.at.unwrap(), base + Duration::from_secs(1));
     assert_eq!(initial.peak.value, 75.);
     assert!(initial.peak.top.is_empty());
     assert_eq!(initial.peak.members, 1);
@@ -127,11 +127,11 @@ fn rankings_follow_the_original_metric_members_and_instance_after_expiry_and_pid
     assert_eq!(memory.peak.members, 8);
     assert_eq!(order(&memory.peak), [4, 1, 2, 3, 5]);
     assert_eq!(&*memory.peak.top[0].name, "before.exe");
-    assert_eq!(memory.peak.at, now + Duration::from_secs(1));
+    assert_eq!(memory.peak.at.unwrap(), now + Duration::from_secs(1));
     assert_eq!(memory.peak.top[0].readings.memory_bytes, Some(2000 << 20));
     assert_eq!(order(&cpu.trigger), [8, 7, 6, 1, 5]);
     assert_eq!(cpu.peak.members, 7);
-    assert_eq!(cpu.peak.at, now + Duration::from_secs(4));
+    assert_eq!(cpu.peak.at.unwrap(), now + Duration::from_secs(4));
     assert_eq!(order(&cpu.peak), [4, 8, 7, 6, 1]);
     assert_eq!(&*cpu.peak.top[0].name, "replacement.exe");
     assert_ne!(cpu.peak.top[0].key, memory.peak.top[0].key);
@@ -161,7 +161,7 @@ fn long_running_alert_keeps_its_trigger_and_tracks_new_highs_beyond_the_history_
     assert_eq!((e.trigger.value, e.peak.value), (56., 81.));
     assert_eq!(e.trigger.top[0].key.pid, 2);
     assert_eq!(e.peak.top[0].key.pid, 1);
-    assert_eq!(e.peak.at, start + Duration::from_secs(1249));
+    assert_eq!(e.peak.at.unwrap(), start + Duration::from_secs(1249));
 }
 
 #[test]

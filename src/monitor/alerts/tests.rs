@@ -8,7 +8,7 @@ mod applications;
 mod group;
 mod snapshots;
 
-fn process(id: u32, cpu: f32, mib: u64) -> Process {
+pub(super) fn process(id: u32, cpu: f32, mib: u64) -> Process {
     Process {
         key: ProcessKey {
             pid: id,
@@ -26,7 +26,7 @@ fn process(id: u32, cpu: f32, mib: u64) -> Process {
     }
 }
 
-fn frame(at: Instant, processes: Vec<Process>) -> Reading {
+pub(super) fn frame(at: Instant, processes: Vec<Process>) -> Reading {
     Ok(Snapshot {
         wall_at: chrono::Local::now().fixed_offset(),
         sample: Sample {
@@ -41,7 +41,7 @@ fn frame(at: Instant, processes: Vec<Process>) -> Reading {
     })
 }
 
-fn short() -> Rules {
+pub(super) fn short() -> Rules {
     let mut rules = Rules::default();
     rules.single.seconds = 3;
     rules
@@ -74,7 +74,10 @@ fn exact_boundary_is_based_on_elapsed_time_not_frame_count_and_spikes_rearm() {
         (first.metric, first.duration.as_secs(), first.peak.value),
         (Metric::Cpu, 3, 88.0)
     );
-    assert_eq!(first.trigger.at, start + Duration::from_millis(5400));
+    assert_eq!(
+        first.trigger.at.unwrap(),
+        start + Duration::from_millis(5400)
+    );
     for i in 6..20 {
         assert!(tick(i * 1000, 97.0).is_none());
     }
@@ -270,7 +273,7 @@ fn recovering_does_not_change_the_trigger_order_or_timestamp() {
             let report = detector.take_report().unwrap();
             let first = &report.events[0];
             assert_eq!((first.id, first.metric), (2, Metric::Cpu));
-            assert_eq!(first.trigger.at, now + Duration::from_secs(4));
+            assert_eq!(first.trigger.at.unwrap(), now + Duration::from_secs(4));
             assert_eq!(
                 first.status,
                 if second == 4 {

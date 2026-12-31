@@ -1,13 +1,13 @@
 use super::*;
 
-fn group_event(w: &mut Window) -> Alert {
+pub(super) fn group_event(w: &mut Window) -> Alert {
     let mut e = memory_event(w);
     e.scope = Scope::Group;
     let make = |s, at, wall_at, frame: &Frame| {
         let group = frame.sample_point(e.key, at, "").unwrap().group.unwrap();
         let mut top = frame.top_members_by_group(|r| e.metric.reading(r));
         Arc::new(AlertSnapshot {
-            at: at + Duration::from_secs(s),
+            at: Some(at + Duration::from_secs(s)),
             wall_at: wall_at + Duration::from_secs(s),
             readings: group.readings,
             members: group.members,
@@ -17,12 +17,12 @@ fn group_event(w: &mut Window) -> Alert {
     };
     e.trigger = make(
         0,
-        e.trigger.at,
+        e.trigger.at.unwrap(),
         e.trigger.wall_at,
         &w.app.live.history.back().unwrap().process_history,
     );
     let mut data = sample();
-    data.sample.at = e.trigger.at + Duration::from_secs(5);
+    data.sample.at = e.trigger.at.unwrap() + Duration::from_secs(5);
     data.sample.local_time = "09:25:46".into();
     data.processes[0].memory_bytes = Some(1536 << 20);
     for i in 1..=4 {
@@ -39,7 +39,7 @@ fn group_event(w: &mut Window) -> Alert {
     data.sample.process_history = Frame::capture(&data.processes);
     e.peak = make(
         5,
-        e.trigger.at,
+        e.trigger.at.unwrap(),
         e.trigger.wall_at,
         &data.sample.process_history,
     );
@@ -69,7 +69,7 @@ fn expired_single_snapshots_keep_both_readings_and_copy_the_original_rule() {
         e.status = Status::RuleChanged;
         e.seconds = 8;
         let mut newer = sample();
-        newer.sample.at = e.trigger.at + WINDOW + Duration::from_secs(10);
+        newer.sample.at = e.trigger.at.unwrap() + WINDOW + Duration::from_secs(10);
         w.app.update_data(Ok(newer));
         enter(&mut w, &e, WINDOW + Duration::from_secs(10));
         assert!(w.visible("曲线已过期").is_some());
@@ -170,7 +170,7 @@ fn expired_group_snapshots_are_still_ranked_and_both_lists_survive_filtering_and
         e.status = Status::Exited;
         let elapsed = WINDOW + Duration::from_secs(6);
         let mut next = sample();
-        next.sample.at = e.trigger.at + elapsed;
+        next.sample.at = e.trigger.at.unwrap() + elapsed;
         next.processes.clear();
         w.app.update_data(Ok(next));
         assert_eq!(w.app.live.history.len(), 1);
@@ -223,7 +223,7 @@ fn open_snapshot_follows_only_its_id_and_never_consumes_incoming_alerts() {
     w.app.alerts.update(Report {
         events: vec![fresh.clone(), e.clone()],
         last_id: fresh.id,
-        at: Some(e.trigger.at + WINDOW + Duration::from_secs(1)),
+        at: Some(e.trigger.at.unwrap() + WINDOW + Duration::from_secs(1)),
         ..Default::default()
     });
     w.draw(vec![]);

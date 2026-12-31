@@ -1,5 +1,6 @@
 mod details;
 mod editor;
+mod history;
 mod records;
 mod toast;
 
@@ -29,6 +30,7 @@ pub struct AlertsPage {
     editor: Option<Editor>,
     details: Option<details::Details>,
     replay: Option<ReplayRequest>,
+    history: history::History,
     filter: records::Filter,
     scope: Scope,
     groups_only: bool,
@@ -38,6 +40,7 @@ pub struct AlertsPage {
 
 impl AlertsPage {
     pub fn update(&mut self, report: Report) {
+        self.history.on_report(&self.report, &report);
         if let Some(details) = &mut self.details {
             details.update(&report);
         }
@@ -63,14 +66,19 @@ impl AlertsPage {
     }
 
     pub fn modal_open(&self) -> bool {
-        self.editor.is_some() || self.details.is_some()
+        self.editor.is_some() || self.details.is_some() || self.history.confirm.is_some()
     }
 
     pub fn take_replay(&mut self) -> Option<ReplayRequest> {
         self.replay.take()
     }
 
+    pub fn take_archive_action(&mut self) -> Option<crate::model::alerts::ArchiveAction> {
+        self.history.request.take()
+    }
+
     pub fn reveal_latest(&mut self) {
+        self.history.open = false;
         self.filter = records::Filter::All;
         self.groups_only = false;
         if let Some(event) = self.report.events.iter().find(|e| !e.origin.muted)
@@ -88,12 +96,44 @@ impl AlertsPage {
         live: &LiveView,
         unobscured: bool,
     ) -> Option<(Metric, Instant)> {
+        let review = if self.history.open {
+            let shortcuts = unobscured && !self.modal_open();
+            if let Some(event) = self.history.show(ui, t, &self.report, shortcuts) {
+                self.details = Some(details::Details::new(&event));
+                ui.ctx().request_repaint();
+            }
+            None
+        } else {
+            self.live_alerts(ui, t, live, unobscured)
+        };
+        if unobscured && let Some(details) = &mut self.details {
+            let end = self.report.at.unwrap_or_else(Instant::now);
+            if details.show(ui.ctx(), t, end, live, &mut self.replay) {
+                self.details = None;
+                ui.ctx().request_repaint();
+            }
+        }
+        review
+    }
+
+    fn live_alerts(
+        &mut self,
+        ui: &mut Ui,
+        t: Theme,
+        live: &LiveView,
+        unobscured: bool,
+    ) -> Option<(Metric, Instant)> {
         let wide = ui.available_width() >= 738.0;
         let small = ui.available_height() < if wide { 420.0 } else { 610.0 };
         let gap = if small { 6.0 } else { 18.0 };
         let (top, title) = page_title(ui, Page::Alerts, t);
         self.header(ui, t, top, title);
-        if let Some(message) = self.report.error.or(self.issue) {
+        if let Some(message) = self
+            .report
+            .error
+            .or(self.issue)
+            .or(self.report.archive.error)
+        {
             let info = row(ui, 31.0);
             ui.painter().text(
                 info.left_center(),
@@ -140,14 +180,6 @@ impl AlertsPage {
             self.seen = self.report.last_id.saturating_sub(self.report.muted_count);
             self.toast = None;
         }
-        // 从快照进入只读曲线后，Esc 先返回原快照，再回到原筛选。
-        if unobscured && let Some(details) = &mut self.details {
-            let end = self.report.at.unwrap_or_else(Instant::now);
-            if details.show(ui.ctx(), t, end, live, &mut self.replay) {
-                self.details = None;
-                ui.ctx().request_repaint();
-            }
-        }
         review
     }
 
@@ -164,18 +196,24 @@ impl AlertsPage {
             ("检测中", t.green)
         };
         let both = rules.scope_enabled(Scope::Group) && rules.scope_enabled(Scope::Single);
-        let offset = if both { 178.0 } else { 0.0 };
-        if !both || top.width() >= 528.0 {
+        let compact = both && top.width() < 610.0;
+        let buttons = if compact { 164.0 } else { 242.0 };
+        let tab_width = if compact { 132.0 } else { 162.0 };
+        let offset = buttons + if both { tab_width + 14.0 } else { 0.0 };
+        if top.right() - title.right() >= offset + 123.0 {
             status_chip(p, title, state, None, fg);
         }
         if both {
-            let tabs =
-                Rect::from_center_size(top.right_center() - vec2(211.0, 0.0), vec2(162.0, 34.0));
+            let tabs = Rect::from_center_size(
+                top.right_center() - vec2(buttons + 12.0 + tab_width / 2.0, 0.0),
+                vec2(tab_width, 34.0),
+            );
+            let width = (tab_width - 6.0) / 2.0;
             p.rect_filled(tabs, 9, t.rail);
             for (i, scope) in [Scope::Single, Scope::Group].into_iter().enumerate() {
                 let area = Rect::from_min_size(
-                    tabs.min + vec2(3.0 + 78.0 * i as f32, 3.0),
-                    vec2(78.0, 28.0),
+                    tabs.min + vec2(3.0 + width * i as f32, 3.0),
+                    vec2(width, 28.0),
                 );
                 let selected = (self.scope == scope).then_some(t.accent);
                 if segment(
@@ -194,7 +232,7 @@ impl AlertsPage {
                 }
             }
         }
-        if top.width() >= 645.0 + offset {
+        if top.width() >= 520.0 + offset {
             let mode = if rules.desktop {
                 "后台系统通知已开启"
             } else {
@@ -202,7 +240,7 @@ impl AlertsPage {
             };
             let time = self.report.time.as_deref().unwrap_or("—");
             let details = p.text(
-                top.right_center() - vec2(132.0 + offset, 0.0),
+                top.right_center() - vec2(16.0 + offset, 0.0),
                 Align2::RIGHT_CENTER,
                 format!("{mode}    ·    {time}"),
                 FontId::proportional(13.0),
@@ -221,17 +259,33 @@ impl AlertsPage {
                 t.muted,
             );
         }
-        if header_button(
-            ui,
-            t,
-            top,
-            "alert-rules",
-            icons::SLIDERS_HORIZONTAL,
-            "提醒设置",
-            Some(t.secondary),
+        let button = |id: &'static str, glyph: &str, label: &str, right: bool| {
+            if compact {
+                let area = Rect::from_center_size(
+                    top.right_center() - vec2(if right { 39.0 } else { 125.0 }, 0.0),
+                    vec2(78.0, 33.0),
+                );
+                p.rect_filled(area, 8, t.panel);
+                segment(ui, t, area, id, label, None)
+            } else {
+                let area = top.translate(vec2(if right { 0.0 } else { -126.0 }, 0.0));
+                header_button(ui, t, area, id, glyph, label, Some(t.secondary))
+            }
+        };
+        if button(
+            "alert-history",
+            icons::CLOCK_COUNTER_CLOCKWISE,
+            "提醒历史",
+            false,
         )
+        .on_hover_text("按日期和应用查询快照，管理跨重启保存")
         .clicked()
         {
+            self.history.open = true;
+            self.history.invalidate();
+            ui.ctx().request_repaint();
+        }
+        if button("alert-rules", icons::SLIDERS_HORIZONTAL, "提醒设置", true).clicked() {
             self.editor = Some(Editor::new(rules.clone(), self.scope));
             ui.ctx().request_repaint();
         }

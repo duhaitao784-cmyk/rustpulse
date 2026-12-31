@@ -45,6 +45,7 @@ impl RustPulse {
         }
         match Monitor::start(
             app.alerts.report.rules.clone(),
+            app.data_dir.clone(),
             crate::desktop::sample_handler(cc),
         ) {
             Ok(monitor) => app.monitor = Some(monitor),
@@ -334,6 +335,14 @@ impl eframe::App for RustPulse {
             )
         {
             self.show_about = false;
+        }
+        if let Some(action) = self.alerts.take_archive_action() {
+            if let Some(monitor) = &self.monitor {
+                monitor.archive_alerts(action);
+            } else {
+                self.alerts.report.archive.error = Some("采集线程不可用，无法保存提醒历史");
+            }
+            ui.ctx().request_repaint();
         }
         if let Some((name, scope)) = self.processes.take_alert_rule() {
             self.alerts.edit_application(name, scope);

@@ -8,11 +8,12 @@ use crate::model::{
     process_history::Readings,
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+pub(crate) mod archive;
 mod groups;
 #[cfg(test)]
 mod tests;
@@ -48,7 +49,7 @@ impl Streak {
 pub(super) struct Detector {
     rules: Rules,
     streaks: HashMap<Track, Streak>,
-    finished: VecDeque<Alert>,
+    log: archive::Log,
     last_id: u64,
     muted_count: u64,
     at: Option<Instant>,
@@ -77,7 +78,7 @@ impl Detector {
         };
         self.streaks.retain(|&(_, scope, metric), streak| {
             if changed(&streak.name, scope, metric) {
-                finish(&mut self.finished, streak, Status::RuleChanged);
+                finish(&mut self.log, streak, Status::RuleChanged);
                 return false;
             }
             true
@@ -109,7 +110,7 @@ impl Detector {
             .values()
             .filter_map(|s| s.alert.clone())
             .collect();
-        events.extend(self.finished.iter().cloned());
+        events.extend(self.log.recent.iter().cloned());
         // 恢复或退出时只更新状态，不让点击中的行因重排变成另一个进程。
         events.sort_unstable_by_key(|e| std::cmp::Reverse(e.id));
         Some(Report {
@@ -122,6 +123,7 @@ impl Detector {
             error: self.error,
             last_id: self.last_id,
             muted_count: self.muted_count,
+            archive: self.log.archive.clone(),
         })
     }
 
@@ -143,7 +145,7 @@ impl Detector {
 
     fn interrupt(&mut self) {
         for (_, mut streak) in self.streaks.drain() {
-            finish(&mut self.finished, &mut streak, Status::Interrupted);
+            finish(&mut self.log, &mut streak, Status::Interrupted);
         }
     }
 
@@ -197,7 +199,7 @@ impl Detector {
                 Some(p) if p.key == key && scope == Scope::Group => Status::GroupEnded,
                 _ => Status::Exited,
             };
-            finish(&mut self.finished, &mut streak, status);
+            finish(&mut self.log, &mut streak, status);
         }
         notice
     }
@@ -225,7 +227,7 @@ impl Detector {
                 if let Some(streak) = &mut prior
                     && !streak.matches_name(target.name)
                 {
-                    finish(&mut self.finished, streak, Status::Interrupted);
+                    finish(&mut self.log, streak, Status::Interrupted);
                     prior = None;
                 }
                 let Some(limit) = metric.limit(limits) else {
@@ -233,7 +235,7 @@ impl Detector {
                 };
                 let Some(value) = metric.reading(target.readings) else {
                     if let Some(mut streak) = prior {
-                        finish(&mut self.finished, &mut streak, Status::Interrupted);
+                        finish(&mut self.log, &mut streak, Status::Interrupted);
                     }
                     continue;
                 };
@@ -250,7 +252,7 @@ impl Detector {
                 }
                 if value < limit {
                     if let Some(mut streak) = prior {
-                        finish(&mut self.finished, &mut streak, Status::Recovered);
+                        finish(&mut self.log, &mut streak, Status::Recovered);
                     }
                     continue;
                 }
@@ -268,7 +270,7 @@ impl Detector {
                             .unwrap_or_default(),
                     };
                     Arc::new(AlertSnapshot {
-                        at,
+                        at: Some(at),
                         wall_at,
                         value,
                         readings: target.readings,
@@ -294,6 +296,7 @@ impl Detector {
                     alert.peak = streak.peak.clone();
                 } else if duration >= Duration::from_secs(limits.seconds.into()) {
                     self.last_id += 1;
+                    self.log.changed = true;
                     let origin = target.rule.origin;
                     let notify = self.rules.desktop && !origin.muted;
                     self.muted_count += u64::from(origin.muted);
@@ -307,7 +310,7 @@ impl Detector {
                         limit,
                         seconds: limits.seconds,
                         start: streak.start,
-                        trigger: if streak.peak.at == at {
+                        trigger: if streak.peak.at == Some(at) {
                             streak.peak.clone()
                         } else {
                             capture()
@@ -356,10 +359,9 @@ impl Detector {
     }
 }
 
-fn finish(history: &mut VecDeque<Alert>, streak: &mut Streak, status: Status) {
+fn finish(history: &mut archive::Log, streak: &mut Streak, status: Status) {
     if let Some(mut alert) = streak.alert.take() {
         alert.status = status;
-        history.push_front(alert);
-        history.truncate(MAX_FINISHED);
+        history.push(alert);
     }
 }

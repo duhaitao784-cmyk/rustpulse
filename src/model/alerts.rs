@@ -1,11 +1,13 @@
 //! 规则和事件只保存检测所需的读数，不依赖进程列表的排序和筛选。
 mod applications;
+mod archive;
 pub use super::process_group::Scope;
 use super::{
     ProcessKey,
     process_history::{Member, Readings},
 };
 pub use applications::{AppRule, AppRules, Effective, Origin};
+pub use archive::{Archive, ArchiveAction, MAX_ARCHIVED, RETENTION_DAYS};
 use chrono::{DateTime, FixedOffset};
 use std::{
     ops::RangeInclusive,
@@ -87,7 +89,8 @@ impl Limits {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Metric {
     Cpu,
     Memory,
@@ -136,7 +139,8 @@ impl Metric {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     Active,
     Recovered,
@@ -144,6 +148,8 @@ pub enum Status {
     GroupEnded,
     Interrupted,
     RuleChanged,
+    /// 恢复上次保存时尚未结束的记录，离线期间的状态未知。
+    Stopped,
 }
 
 /// Windows 接受请求不代表用户看到了横幅。前台和关闭后台提醒时没有此回执。
@@ -154,9 +160,12 @@ pub enum NotificationResult {
 }
 
 /// 只保存本次采样的读数和最多五个成员，不引用整帧或历史队列。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AlertSnapshot {
-    pub at: Instant,
+    /// 只有本次采集的快照能定位到内存中的采样帧。
+    #[serde(skip)]
+    pub at: Option<Instant>,
     pub wall_at: DateTime<FixedOffset>,
     pub value: f64,
     pub readings: Readings,
@@ -170,8 +179,10 @@ impl AlertSnapshot {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Alert {
+    #[serde(skip)]
     pub id: u64,
     pub key: ProcessKey,
     pub name: Arc<str>,
@@ -189,6 +200,7 @@ pub struct Alert {
     pub duration: Duration,
     pub status: Status,
     // 同批提醒及其界面快照共享一份异步结果，避免通知线程持有检测器的锁。
+    #[serde(skip)]
     pub notification: Arc<OnceLock<NotificationResult>>,
 }
 
@@ -236,6 +248,7 @@ pub struct Report {
     pub last_id: u64,
     /// 与编号分别累计，已被淘汰的静音记录也不会变成未读提醒。
     pub muted_count: u64,
+    pub archive: Archive,
 }
 
 /// 同一轮超标的多个进程合并通知。每一条完整记录仍然保留在提醒页。

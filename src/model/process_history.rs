@@ -61,7 +61,8 @@ pub fn snapshot(
         .collect()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Readings {
     pub cpu_percent: Option<f32>,
     pub memory_bytes: Option<u64>,
@@ -69,7 +70,8 @@ pub struct Readings {
     pub write_bytes_sec: Option<f32>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Member {
     pub key: ProcessKey,
     pub name: Arc<str>,

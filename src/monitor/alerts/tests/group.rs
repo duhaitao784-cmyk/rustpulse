@@ -57,7 +57,7 @@ fn real_child_group_alert_matches_the_exact_working_sets_in_replay() {
         (parent, 2, Status::GroupEnded)
     );
     let sample = trigger.unwrap().sample;
-    assert_eq!(event.trigger.at, sample.at);
+    assert_eq!(event.trigger.at.unwrap(), sample.at);
     let rows = sample.process_history.members(event.key);
     assert!(rows.iter().any(|row| row.key == key));
     let saved = event.trigger.top.iter().find(|row| row.key == key).unwrap();

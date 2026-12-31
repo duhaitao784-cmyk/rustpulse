@@ -47,8 +47,18 @@ impl Details {
 
     pub(super) fn update(&mut self, report: &Report) {
         // 不依赖行号或筛选结果。打开期间原记录被淘汰时保留最后可见的快照。
+        if self.event.trigger.at.is_none() {
+            return;
+        }
         if let Some(event) = report.events.iter().find(|e| e.id == self.event.id) {
             self.event = event.clone();
+        } else if let Some(event) = report
+            .archive
+            .finished
+            .iter()
+            .find(|e| e.id == self.event.id)
+        {
+            self.event = (**event).clone();
         } else {
             self.retained = false;
         }
@@ -95,19 +105,19 @@ impl Details {
                 };
                 // 提醒与界面分别取样。暂停时新帧在后台队列中，打开曲线会先补齐。
                 let latest = live.history.back().map(|s| s.at);
-                let expired = latest
-                    .map_or(end, |at| at.max(end))
-                    .saturating_duration_since(point.at)
-                    > WINDOW;
-                let pending = live.paused && latest.is_none_or(|at| at < point.at);
+                let expired = point.at.is_some_and(|at| {
+                    latest.unwrap_or(end).max(end).saturating_duration_since(at) > WINDOW
+                });
                 let available = !expired
-                    && (pending
-                        || live
-                            .history
-                            .binary_search_by_key(&point.at, |s| s.at)
-                            .is_ok_and(|i| {
-                                live.history[i].process_history.get(event.key).is_some()
-                            }));
+                    && point.at.is_some_and(|at| {
+                        (live.paused && latest.is_none_or(|last| last < at))
+                            || live
+                                .history
+                                .binary_search_by_key(&at, |s| s.at)
+                                .is_ok_and(|i| {
+                                    live.history[i].process_history.get(event.key).is_some()
+                                })
+                    });
                 if event.scope == Scope::Group {
                     if let Some(member) = body::ranking(ui, t, event, point, compact, available) {
                         *replay = Some(member);
@@ -139,7 +149,9 @@ impl Details {
                     ctx.request_repaint_after(Duration::from_secs(2));
                 }
                 let link = buttons.translate(vec2(-100.0, 0.0));
-                let label = if expired {
+                let label = if point.at.is_none() {
+                    "仅存快照"
+                } else if expired {
                     "曲线已过期"
                 } else if !available {
                     "暂无曲线"
@@ -148,7 +160,9 @@ impl Details {
                 } else {
                     "定位触发点"
                 };
-                let tip = if expired {
+                let tip = if point.at.is_none() {
+                    "上次运行只保存了触发和峰值快照，未保存逐秒曲线"
+                } else if expired {
                     "这个时刻的曲线已超出 10 分钟，仍可查看和复制快照"
                 } else if !available {
                     "缓存中缺少原进程在这一时刻的采样，仍可查看和复制快照"
@@ -169,8 +183,9 @@ impl Details {
                 .on_hover_text(tip)
                 .clicked()
                     && available
+                    && let Some(at) = point.at
                 {
-                    *replay = Some(ReplayRequest::from_alert(event, point.at));
+                    *replay = Some(ReplayRequest::from_alert(event, at));
                 }
                 let close = Rect::from_center_size(
                     buttons.right_center() - vec2(44.0, 0.0),
@@ -278,7 +293,10 @@ fn heading(ui: &mut Ui, t: Theme, event: &Alert, state: &str, color: egui::Color
 fn times(ui: &mut Ui, t: Theme, event: &Alert, compact: bool) {
     let area = row(ui, if compact { 30.0 } else { 69.0 });
     let p = ui.painter();
-    let stamp = if compact && event.start.date_naive() == event.last_high.date_naive() {
+    let stamp = if compact
+        && event.trigger.at.is_some()
+        && event.start.date_naive() == event.last_high.date_naive()
+    {
         "%T"
     } else if compact || area.width() < 540.0 {
         "%m-%d  %T"
@@ -298,10 +316,10 @@ fn times(ui: &mut Ui, t: Theme, event: &Alert, compact: bool) {
         if compact {
             let label = [
                 "开始",
-                if event.status == Status::Active {
-                    "最近"
-                } else {
-                    "结束"
+                match event.status {
+                    Status::Active => "最近",
+                    Status::Stopped => "末次",
+                    _ => "结束",
                 },
                 "持续",
             ][i];
@@ -335,7 +353,7 @@ fn times(ui: &mut Ui, t: Theme, event: &Alert, compact: bool) {
         egui::Sense::hover(),
     )
     .on_hover_text(format!(
-        "{} – {}\n结束时间取最后一次确认超限的采样，持续时长按实际经过的时间计算",
+        "{} – {}\n截至最后一次确认超限的采样，持续时长按实际经过的时间计算",
         event.start.format("%Y-%m-%d %T %:z"),
         event.last_high.format("%Y-%m-%d %T %:z")
     ));

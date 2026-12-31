@@ -27,6 +27,11 @@ pub(super) enum ScrollTo {
     Notification,
 }
 
+enum RowMode {
+    Live { available: bool },
+    History,
+}
+
 enum Review {
     Snapshot,
     Process,
@@ -265,32 +270,7 @@ impl AlertsPage {
             return None;
         }
         if !narrow {
-            let head = Rect::from_min_size(body.min, vec2(body.width(), 34.0));
-            p.rect_filled(head, 0, t.surface);
-            let right = head.right();
-            for (x, label) in [
-                (l, "进程名称"),
-                (right - 598.0, "触发时间"),
-                (right - 509.0, "资源"),
-                (right - 414.0, "触发值"),
-                (right - 304.0, "峰值"),
-                (right - 206.0, "持续时间"),
-                (right - 120.0, "状态"),
-                (right - 46.0, "查看"),
-            ] {
-                p.text(
-                    pos2(x, head.center().y),
-                    if x == l {
-                        Align2::LEFT_CENTER
-                    } else {
-                        Align2::CENTER_CENTER
-                    },
-                    label,
-                    strong(12.5),
-                    t.muted,
-                );
-            }
-            body.min.y += head.height();
+            table_header(ui, t, &mut body);
         } else {
             p.hline(l..=r, body.top(), t.border());
         }
@@ -317,16 +297,17 @@ impl AlertsPage {
                 for i in range {
                     let event = entries[i];
                     let rect = row(ui, height);
-                    let available = end.saturating_duration_since(event.trigger.at) <= WINDOW;
-                    match draw_event(ui, t, rect, event, narrow, available) {
+                    let Some(at) = event.trigger.at else { continue };
+                    let available = end.saturating_duration_since(at) <= WINDOW;
+                    match draw_event(ui, t, rect, event, narrow, RowMode::Live { available }) {
                         Some(Review::Snapshot) => {
                             self.details = Some(Details::new(event));
                             ui.ctx().request_repaint();
                         }
                         Some(Review::Process) => {
-                            self.replay = Some(ReplayRequest::from_alert(event, event.trigger.at));
+                            self.replay = Some(ReplayRequest::from_alert(event, at));
                         }
-                        Some(Review::System) => open = Some((event.metric, event.trigger.at)),
+                        Some(Review::System) => open = Some((event.metric, at)),
                         None => {}
                     }
                 }
@@ -346,7 +327,12 @@ pub(super) fn status(t: Theme, state: Status) -> (&'static str, Color32) {
         Status::GroupEnded => ("组已解散", t.muted),
         Status::Interrupted => ("采集中断", t.amber),
         Status::RuleChanged => ("规则变更", t.muted),
+        Status::Stopped => ("监控结束", t.muted),
     }
+}
+
+pub(super) fn history_row(ui: &Ui, t: Theme, area: Rect, event: &Alert, narrow: bool) -> bool {
+    draw_event(ui, t, area, event, narrow, RowMode::History).is_some()
 }
 
 fn draw_event(
@@ -355,8 +341,9 @@ fn draw_event(
     rect: Rect,
     event: &Alert,
     narrow: bool,
-    available: bool,
+    mode: RowMode,
 ) -> Option<Review> {
+    let history = matches!(mode, RowMode::History);
     let p = ui.painter();
     let l = rect.left() + 18.0;
     let r = rect.right();
@@ -382,12 +369,25 @@ fn draw_event(
         Some(NotificationResult::Failed) => "\n未能提交后台通知，提醒记录已保留。",
         None => "",
     };
-    let replay = record.clicked().then_some(Review::Process);
+    let replay = record.clicked().then_some(if history {
+        Review::Snapshot
+    } else {
+        Review::Process
+    });
+    let hint = if history {
+        "点击查看触发和峰值快照".to_owned()
+    } else {
+        format!("点击查看{}最近 10 分钟内的性能历史", event.scope.label())
+    };
     record.on_hover_text(format!(
-        "{}  ·  {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}\n{}{delivery}\n点击查看{}最近 10 分钟内的性能历史",
+        "{}  ·  {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}\n{}{delivery}\n{hint}",
         event.name,
         event.identity(),
-        event.trigger.time(),
+        if history {
+            event.trigger.wall_at.format("%Y-%m-%d %T").to_string()
+        } else {
+            event.trigger.time()
+        },
         metric.label(),
         value,
         threshold,
@@ -395,7 +395,6 @@ fn draw_event(
         duration,
         state,
         event.origin.label(),
-        event.scope.label()
     ));
     p.hline(l..=r - 18.0, rect.bottom(), t.border());
     let at = pos2(l + 16.0, if narrow { y - 22.0 } else { y });
@@ -421,7 +420,17 @@ fn draw_event(
     name.wrap = egui::text::TextWrapping::truncate_at_width((end - start).max(1.0));
     let name = p.layout_job(name);
     p.galley(pos2(start, at.y - 11.0 - name.size().y / 2.0), name, t.fg);
-    let mut pid = if narrow {
+    let mut pid = if history && narrow {
+        format!(
+            "PID {}  ·  {}",
+            event.key.pid,
+            event.trigger.wall_at.format(if event.key.pid > 99_999 {
+                "%m-%d %H:%M"
+            } else {
+                "%m-%d %T"
+            })
+        )
+    } else if narrow {
         format!("PID {}   ·   {}", event.key.pid, event.trigger.time())
     } else {
         format!("PID {}", event.key.pid)
@@ -455,7 +464,11 @@ fn draw_event(
         p.text(
             pos2(l + 128.0, bottom),
             Align2::LEFT_CENTER,
-            format!("阈值 {threshold}"),
+            if history {
+                format!("峰值 {peak}")
+            } else {
+                format!("阈值 {threshold}")
+            },
             FontId::proportional(12.0),
             t.muted,
         );
@@ -468,12 +481,21 @@ fn draw_event(
         );
     } else {
         p.text(
-            pos2(r - 598.0, y),
+            pos2(r - 598.0, y - if history { 10.0 } else { 0.0 }),
             Align2::CENTER_CENTER,
             event.trigger.time(),
             FontId::proportional(14.0),
             t.secondary,
         );
+        if history {
+            p.text(
+                pos2(r - 598.0, y + 11.0),
+                Align2::CENTER_CENTER,
+                event.trigger.wall_at.format("%Y-%m-%d").to_string(),
+                FontId::proportional(12.0),
+                t.muted,
+            );
+        }
         icon(p, pos2(r - 530.0, y), symbol, 18.0, color);
         p.text(
             pos2(r - 502.0, y),
@@ -511,7 +533,13 @@ fn draw_event(
             t.secondary,
         );
     }
-    let offset = if narrow { 20.0 } else { 15.0 };
+    let offset = if history {
+        0.0
+    } else if narrow {
+        20.0
+    } else {
+        15.0
+    };
     let snapshot = Rect::from_center_size(pos2(r - 46.0, y - offset), vec2(62.0, 28.0));
     let click = action(ui, snapshot, ("alert-snapshot", event.id))
         .on_hover_text("查看触发和峰值快照，复制完整的提醒报告");
@@ -535,6 +563,9 @@ fn draw_event(
     if click.clicked() {
         return Some(Review::Snapshot);
     }
+    let RowMode::Live { available } = mode else {
+        return replay;
+    };
     let button = snapshot.translate(vec2(0.0, 2.0 * offset));
     if !available {
         ui.interact(
@@ -572,4 +603,35 @@ fn draw_event(
         t.accent,
     );
     click.clicked().then_some(Review::System).or(replay)
+}
+
+pub(super) fn table_header(ui: &Ui, t: Theme, body: &mut Rect) {
+    let p = ui.painter();
+    let l = body.left() + 17.0;
+    let head = Rect::from_min_size(body.min, vec2(body.width(), 34.0));
+    p.rect_filled(head, 0, t.surface);
+    let right = head.right();
+    for (x, label) in [
+        (l, "进程名称"),
+        (right - 598.0, "触发时间"),
+        (right - 509.0, "资源"),
+        (right - 414.0, "触发值"),
+        (right - 304.0, "峰值"),
+        (right - 206.0, "持续时间"),
+        (right - 120.0, "状态"),
+        (right - 46.0, "查看"),
+    ] {
+        p.text(
+            pos2(x, head.center().y),
+            if x == l {
+                Align2::LEFT_CENTER
+            } else {
+                Align2::CENTER_CENTER
+            },
+            label,
+            strong(12.5),
+            t.muted,
+        );
+    }
+    body.min.y += head.height();
 }

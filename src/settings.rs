@@ -1,10 +1,10 @@
-//! 外观在切换时保存。提醒规则只在「保存并应用」时写入，日报有独立的保存开关。
+//! 外观在切换时保存。提醒规则只在「保存并应用」时写入，提醒历史和日报各有独立的保存开关。
 pub(crate) mod appearance;
 
 use crate::model::alerts::{AppRules, Limits, Rules};
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -97,6 +97,37 @@ fn store(file: &Path, rules: &Rules) -> io::Result<()> {
         text.push('\n');
     }
     replace(file, text.as_bytes())
+}
+
+/// 内容文件会原子替换。把锁放在单独的文件上，保证多窗口不会同时更新。
+pub(crate) fn lock_file(
+    path: &Path,
+    failed: &'static str,
+    locked: &'static str,
+) -> Result<fs::File, &'static str> {
+    fs::create_dir_all(path.parent().ok_or(failed)?).map_err(|_| failed)?;
+    let guard = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path.with_extension("lock"))
+        .map_err(|_| failed)?;
+    guard.try_lock().map_err(|_| locked)?;
+    Ok(guard)
+}
+
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> Option<T> {
+    let mut bytes = Vec::new();
+    let file = fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > limit {
+        return None;
+    }
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > limit {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 pub(crate) fn replace(file: &Path, data: &[u8]) -> io::Result<()> {

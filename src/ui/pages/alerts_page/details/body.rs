@@ -99,7 +99,7 @@ pub(super) fn ranking(
         let y = cell.center().y;
         let at = cell.left_center();
         let id = ("alert-member", member.key, point.at);
-        let enabled = available && member.key.started.is_some();
+        let enabled = available && point.at.is_some() && member.key.started.is_some();
         let click = if enabled {
             action(ui, cell, id)
         } else {
@@ -174,7 +174,9 @@ pub(super) fn ranking(
             color,
         );
         p.hline(cell.x_range(), cell.bottom(), t.divider());
-        let hint = if !available {
+        let hint = if point.at.is_none() {
+            "历史仅保留快照，无法定位原始曲线"
+        } else if !available {
             "该时刻的曲线已过期或缺少采样"
         } else if member.key.started.is_none() {
             "无法核实启动时间，不能定位到原进程"
@@ -197,7 +199,7 @@ pub(super) fn ranking(
                 scope: Scope::Single,
                 name: member.name.to_string(),
                 metric: event.metric,
-                at: Some(point.at),
+                at: point.at,
             });
         }
     }

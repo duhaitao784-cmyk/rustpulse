@@ -1,8 +1,8 @@
 //! 可选的本地日报缓存。缺少文件代表未开启，默认连目录也不创建。
 use crate::model::daily::{Day, Summary};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Read},
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -100,29 +100,11 @@ impl Store {
 }
 
 fn lock(path: &Path) -> Result<File, &'static str> {
-    fs::create_dir_all(path.parent().ok_or(FAILED)?).map_err(|_| FAILED)?;
-    let guard = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(path.with_extension("lock"))
-        .map_err(|_| FAILED)?;
-    guard.try_lock().map_err(|_| LOCKED)?;
-    Ok(guard)
+    crate::settings::lock_file(path, FAILED, LOCKED)
 }
 
 fn read(path: &Path) -> Option<Summary> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(LIMIT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > LIMIT_BYTES {
-        return None;
-    }
-    let data: Summary = serde_json::from_slice(&bytes).ok()?;
+    let data: Summary = crate::settings::read_json(path, LIMIT_BYTES)?;
     let valid = |day: &Day| {
         day.rows.iter().all(|r| {
             !r.name.is_empty()

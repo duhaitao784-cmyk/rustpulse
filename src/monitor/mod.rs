@@ -53,6 +53,7 @@ pub struct Monitor {
     pending: Arc<Mutex<Option<Delivery>>>,
     daily: Arc<Mutex<daily::Slot>>,
     detector: Arc<Mutex<Detector>>,
+    history: alerts::archive::Writer,
     stop: mpsc::Sender<()>,
     worker: Option<JoinHandle<()>>,
 }
@@ -60,12 +61,14 @@ pub struct Monitor {
 impl Monitor {
     pub fn start(
         rules: Rules,
+        directory: Option<std::path::PathBuf>,
         mut on_sample: impl FnMut(Option<Notice>) + Send + 'static,
     ) -> std::io::Result<Self> {
         let pending = Arc::new(Mutex::new(None::<Delivery>));
         let daily = Arc::new(Mutex::new(daily::Slot::default()));
         let board = Arc::clone(&daily);
         let detector = Arc::new(Mutex::new(Detector::new(rules)));
+        let history = alerts::archive::Writer::start(detector.clone(), directory);
         let alerts = Arc::clone(&detector);
         let slot = Arc::clone(&pending);
         let (stop, receiver) = mpsc::channel();
@@ -108,6 +111,7 @@ impl Monitor {
             pending,
             daily,
             detector,
+            history,
             stop,
             worker: Some(worker),
         })
@@ -117,6 +121,10 @@ impl Monitor {
         if let Ok(mut detector) = self.detector.lock() {
             detector.configure(rules);
         }
+    }
+
+    pub fn archive_alerts(&self, action: crate::model::alerts::ArchiveAction) {
+        self.history.request(action);
     }
 
     pub fn save_daily(&self, enable: bool) {
@@ -202,7 +210,7 @@ mod tests {
     #[test]
     fn slow_consumer_receives_the_latest_snapshot_and_drop_stops_the_worker() {
         let (ready, updates) = mpsc::channel();
-        let monitor = Monitor::start(Rules::default(), move |_| {
+        let monitor = Monitor::start(Rules::default(), None, move |_| {
             let _ = ready.send(());
         })
         .unwrap();

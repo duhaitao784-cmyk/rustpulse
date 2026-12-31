@@ -28,7 +28,9 @@ pub(super) fn share(value: f64, total: f64) -> String {
 }
 
 pub(super) fn end_label(event: &Alert) -> &'static str {
-    if event.status == Status::Active {
+    if event.status == Status::Stopped {
+        "最后采样"
+    } else if event.status == Status::Active {
         "最近采样"
     } else {
         "结束时间"
