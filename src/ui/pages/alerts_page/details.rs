@@ -206,7 +206,19 @@ fn heading(ui: &mut Ui, t: Theme, event: &Alert, state: &str, color: egui::Color
         strong(if compact { 15.0 } else { 18.0 }),
         t.fg,
     );
-    name.wrap = egui::text::TextWrapping::truncate_at_width(area.width() - 147.0);
+    let mut name_width = area.width() - 147.0;
+    if event.origin.custom || event.origin.muted {
+        let fg = if event.origin.muted { t.amber } else { t.blue };
+        let badge = p.text(
+            pos2(area.right() - 88.0, at.y - 10.0),
+            Align2::RIGHT_CENTER,
+            event.origin.label(),
+            strong(12.0),
+            fg,
+        );
+        name_width -= badge.width();
+    }
+    name.wrap = egui::text::TextWrapping::truncate_at_width(name_width);
     let name = p.layout_job(name);
     p.galley(at + vec2(48.0, -10.0 - name.size().y * 0.5), name, t.fg);
     let rule = format!(
@@ -256,8 +268,10 @@ fn heading(ui: &mut Ui, t: Theme, event: &Alert, state: &str, color: egui::Color
         egui::Sense::hover(),
     )
     .on_hover_text(format!(
-        "{}  ·  PID {}\n{rule}{note}",
-        event.name, event.key.pid
+        "{}  ·  PID {}\n{}  ·  {rule}{note}",
+        event.name,
+        event.key.pid,
+        event.origin.label()
     ));
 }
 

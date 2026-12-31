@@ -42,10 +42,11 @@ pub(super) fn summary(event: &Alert, state: &str) -> String {
         write!(duration, " {} 秒", event.duration.as_secs() % 60).unwrap();
     }
     let mut text = format!(
-        "RustPulse · 资源提醒报告\n{}  ·  PID {}  ·  {}\n{} ≥ {}  ·  连续 {} 秒\n状态  {}\n开始超限  {}\n{}  {}\n持续时长  {duration}（截至最后一次确认超限的采样）",
+        "RustPulse · 资源提醒报告\n{}  ·  PID {}  ·  {}\n{}  ·  {} ≥ {}  ·  连续 {} 秒\n状态  {}\n开始超限  {}\n{}  {}\n持续时长  {duration}（截至最后一次确认超限的采样）",
         event.name,
         event.key.pid,
         event.scope.label(),
+        event.origin.label(),
         event.metric.label(),
         event.metric.threshold(event.limit),
         event.seconds,

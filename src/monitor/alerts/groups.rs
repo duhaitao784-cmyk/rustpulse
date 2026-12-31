@@ -1,11 +1,11 @@
 //! 沿用历史帧里的整组读数和子树范围，每项指标单独处理重叠的提醒。
 use super::{HashMap, Metric, Sample, Scope, Streak, Target, Track};
-use crate::model::alerts::Limits;
+use crate::model::alerts::Rules;
 use std::time::Duration;
 
 pub(super) fn targets<'a>(
     sample: &'a Sample,
-    limits: Limits,
+    rules: &Rules,
     previous: &HashMap<Track, Streak>,
 ) -> impl Iterator<Item = Target<'a>> + use<'a> {
     let mut groups: Vec<_> = sample
@@ -33,6 +33,7 @@ pub(super) fn targets<'a>(
                 Target {
                     key: g.key,
                     name: g.name,
+                    rule: rules.effective(g.name, Scope::Group),
                     members: usage.members,
                     readings,
                     covered: [false; 2],
@@ -41,14 +42,19 @@ pub(super) fn targets<'a>(
         })
         .collect();
     groups.sort_unstable_by_key(|(start, _)| *start);
-    let delay = Duration::from_secs(u64::from(limits.seconds));
     for metric in Metric::ALL {
-        let Some(limit) = metric.limit(limits) else {
-            continue;
-        };
         let index = metric as usize;
-        let above = |group: &Target<'_>| metric.reading(group.readings).is_some_and(|v| v >= limit);
-        let prior = |group: &Target<'_>| previous.get(&(group.key, Scope::Group, metric));
+        let above = |group: &Target<'_>| {
+            metric
+                .reading(group.readings)
+                .zip(metric.limit(group.rule.limits))
+                .is_some_and(|(v, limit)| v >= limit)
+        };
+        let prior = |group: &Target<'_>| {
+            previous
+                .get(&(group.key, Scope::Group, metric))
+                .filter(|s| s.matches_name(group.name))
+        };
 
         // 已提醒且仍超标的组优先，沿深度优先序标记其后代。
         let mut active_end = 0;
@@ -72,7 +78,10 @@ pub(super) fn targets<'a>(
             let streak = prior(group);
             if next < *start + group.members && !streak.is_some_and(|s| s.alert.is_some()) {
                 group.covered[index] = true;
-            } else if streak.is_some_and(|s| sample.at.duration_since(s.since) >= delay) {
+            } else if streak.is_some_and(|s| {
+                sample.at.duration_since(s.since)
+                    >= Duration::from_secs(u64::from(group.rule.limits.seconds))
+            }) {
                 next = *start;
             }
         }

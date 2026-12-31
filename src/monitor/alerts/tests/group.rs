@@ -14,7 +14,7 @@ fn grouped() -> Rules {
     }
 }
 
-fn child(pid: u32, parent: u32, cpu: f32, mib: u64) -> Process {
+pub(super) fn child(pid: u32, parent: u32, cpu: f32, mib: u64) -> Process {
     Process {
         parent_pid: Some(parent),
         ..process(pid, cpu, mib)
@@ -281,7 +281,7 @@ fn active_parent_stays_the_only_alert_until_it_recovers_or_the_stream_breaks() {
 #[test]
 fn shared_notice_keeps_both_scopes_and_changing_one_rule_preserves_the_other() {
     let mut rules = grouped();
-    let mut detector = Detector::new(rules);
+    let mut detector = Detector::new(rules.clone());
     let start = Instant::now();
     let tick = |s| {
         frame(

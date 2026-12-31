@@ -4,6 +4,7 @@ use crate::model::{
 };
 use std::time::SystemTime;
 
+mod applications;
 mod group;
 mod snapshots;
 

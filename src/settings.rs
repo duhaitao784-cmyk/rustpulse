@@ -1,7 +1,7 @@
 //! 外观在切换时保存。提醒规则只在「保存并应用」时写入，日报有独立的保存开关。
 pub(crate) mod appearance;
 
-use crate::model::alerts::{Limits, Rules};
+use crate::model::alerts::{AppRules, Limits, Rules};
 use std::{
     fs,
     io::{self, Write},
@@ -17,8 +17,8 @@ pub(crate) fn directory() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("无法确定程序所在目录"))
 }
 
-pub fn load() -> io::Result<Rules> {
-    read(&directory()?.join("alerts.ini"))
+pub fn load(dir: &Path) -> io::Result<Rules> {
+    read(&dir.join("alerts.ini"))
 }
 
 fn read(file: &Path) -> io::Result<Rules> {
@@ -57,15 +57,19 @@ fn parse(text: &str) -> Option<Rules> {
             Rules::default().group
         },
         desktop: fields.get("desktop")?.parse().ok()?,
+        apps: match fields.get("applications") {
+            Some(value) => AppRules::new(serde_json::from_str(value).ok()?)?.into(),
+            None => Default::default(),
+        },
     };
     rules.valid().then_some(rules)
 }
 
-pub fn save(rules: Rules) -> io::Result<()> {
-    store(&directory()?.join("alerts.ini"), rules)
+pub fn save(dir: &Path, rules: &Rules) -> io::Result<()> {
+    store(&dir.join("alerts.ini"), rules)
 }
 
-fn store(file: &Path, rules: Rules) -> io::Result<()> {
+fn store(file: &Path, rules: &Rules) -> io::Result<()> {
     if !rules.valid() {
         return Err(io::Error::other("提醒设置无效"));
     }
@@ -80,12 +84,18 @@ fn store(file: &Path, rules: Rules) -> io::Result<()> {
             limits.seconds
         )
     };
-    let text = format!(
+    let mut text = format!(
         "{}desktop={}\n{}",
         encode("", rules.single),
         rules.desktop,
         encode("group_", rules.group)
     );
+    // 单行 JSON 保留空格、等号和非 ASCII 字符，和全局规则一起原子替换。
+    if !rules.apps.entries().is_empty() {
+        text.push_str("applications=");
+        text.push_str(&serde_json::to_string(rules.apps.entries())?);
+        text.push('\n');
+    }
     replace(file, text.as_bytes())
 }
 
@@ -154,14 +164,15 @@ fn saved_rules_round_trip_replace_and_reject_invalid_or_partial_values() {
             seconds: 30,
         },
         desktop: false,
+        apps: Default::default(),
     };
     assert_eq!(read(&file).unwrap(), Rules::default());
     assert!(!dir.exists());
-    store(&file, Rules::default()).unwrap();
-    store(&file, rules).unwrap();
-    let mut invalid = rules;
+    store(&file, &Rules::default()).unwrap();
+    store(&file, &rules).unwrap();
+    let mut invalid = rules.clone();
     invalid.group.seconds = 2;
-    assert!(store(&file, invalid).is_err());
+    assert!(store(&file, &invalid).is_err());
     assert_eq!(read(&file).unwrap(), rules);
     let saved = fs::read_to_string(&file).unwrap();
     fs::remove_file(file).unwrap();
@@ -183,4 +194,91 @@ fn saved_rules_round_trip_replace_and_reject_invalid_or_partial_values() {
         assert!(parse(&format!("{saved}{line}")).is_none());
     }
     assert!(parse(&(saved + "seconds=5")).is_none());
+}
+
+#[test]
+fn app_settings_round_trip_scopes_and_names_without_accepting_partial_or_duplicate_rules() {
+    use crate::model::alerts::{AppRule, Scope};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alerts.ini");
+    let mut rules = Rules::default();
+    save(dir.path(), &rules).unwrap();
+    let legacy = fs::read_to_string(&path).unwrap();
+    assert!(!legacy.contains("applications="));
+    let single = AppRule {
+        name: "编译器 = Test.EXE".into(),
+        scope: Scope::Single,
+        enabled: false,
+        limits: Some(rules.single),
+        muted: false,
+    };
+    let group = AppRule {
+        name: "编译器 = test.exe".into(),
+        scope: Scope::Group,
+        enabled: true,
+        limits: None,
+        muted: true,
+    };
+    rules.apps = AppRules::new(vec![single.clone(), group.clone()])
+        .unwrap()
+        .into();
+    save(dir.path(), &rules).unwrap();
+    assert_eq!(load(dir.path()).unwrap(), rules);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("编译器 = Test.EXE"));
+    assert!(parse(&format!("{text}applications=[]")).is_none());
+    assert!(parse(&format!("{legacy}applications=[{{}}]")).is_none());
+    assert!(parse(&format!("{legacy}applications=null")).is_none());
+    let accepts = |entry| {
+        let entries = serde_json::to_string(&[single.clone(), entry]).unwrap();
+        parse(&format!("{legacy}applications={entries}")).is_some()
+    };
+    assert!(!accepts(AppRule {
+        scope: Scope::Single,
+        ..group.clone()
+    }));
+    assert!(!accepts(AppRule {
+        muted: false,
+        ..group.clone()
+    }));
+    for name in [
+        "",
+        "  foo.exe",
+        "abc.",
+        r"C:\foo.exe",
+        "a/b.exe",
+        "foo?",
+        "*.exe",
+        "a\nb",
+    ] {
+        assert!(
+            !accepts(AppRule {
+                name: name.into(),
+                ..group.clone()
+            }),
+            "{name}"
+        );
+    }
+    for limits in [
+        rules.group,
+        Limits {
+            cpu_percent: 101,
+            ..rules.single
+        },
+        Limits {
+            memory_mib: 0,
+            ..rules.single
+        },
+        Limits {
+            seconds: 2,
+            ..rules.single
+        },
+    ] {
+        assert!(!accepts(AppRule {
+            limits: Some(limits),
+            ..group.clone()
+        }));
+    }
+    save(dir.path(), &Rules::default()).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
 }

@@ -43,11 +43,10 @@ impl RustPulse {
             Ok(tracker) => app.tracker = Some(tracker),
             Err(_) => app.lifecycle.report.error = Some("无法启动进程追踪，请重启 RustPulse"),
         }
-        match crate::settings::load() {
-            Ok(rules) => app.alerts.report.rules = rules,
-            Err(_) => app.alerts.issue = Some("无法读取提醒设置，已使用默认规则"),
-        }
-        match Monitor::start(app.alerts.report.rules, crate::desktop::sample_handler(cc)) {
+        match Monitor::start(
+            app.alerts.report.rules.clone(),
+            crate::desktop::sample_handler(cc),
+        ) {
             Ok(monitor) => app.monitor = Some(monitor),
             Err(_) => {
                 app.live.error = Some("无法启动采集线程，请重启 RustPulse");
@@ -59,6 +58,14 @@ impl RustPulse {
     }
 
     fn init(ctx: &egui::Context, data_dir: Option<PathBuf>) -> Self {
+        let mut alerts = AlertsPage::default();
+        match data_dir
+            .as_deref()
+            .and_then(|dir| crate::settings::load(dir).ok())
+        {
+            Some(rules) => alerts.report.rules = rules,
+            None => alerts.issue = Some("无法读取提醒设置，已使用默认规则"),
+        }
         let preference = data_dir
             .as_deref()
             .map_or(Ok(egui::ThemePreference::Light), appearance::load);
@@ -80,7 +87,7 @@ impl RustPulse {
             performance: PerformancePage::default(),
             network: NetworkPage::default(),
             system: SystemPage::default(),
-            alerts: AlertsPage::default(),
+            alerts,
             lifecycle: LifecyclePage::default(),
             replay: None,
             daily: DailyPage::default(),
@@ -249,10 +256,12 @@ impl eframe::App for RustPulse {
         let unobscured = !self.show_about && self.replay.is_none();
         ui::content(ui, theme, view_id, |ui| match self.page {
             Page::Processes => {
-                if let Some(resource) =
-                    self.processes
-                        .show(ui, theme, &mut self.live, !self.show_about)
-                {
+                if let Some(resource) = self.processes.show(
+                    ui,
+                    theme,
+                    &mut self.live,
+                    !self.show_about && !self.alerts.modal_open(),
+                ) {
                     self.performance.select(resource);
                     self.page = Page::Performance;
                 }
@@ -277,7 +286,7 @@ impl eframe::App for RustPulse {
                 theme,
                 &mut self.live,
                 &mut self.processes,
-                !self.show_about,
+                !self.show_about && !self.alerts.modal_open(),
             ),
         });
         let request = match self.page {
@@ -326,10 +335,21 @@ impl eframe::App for RustPulse {
         {
             self.show_about = false;
         }
+        if let Some((name, scope)) = self.processes.take_alert_rule() {
+            self.alerts.edit_application(name, scope);
+            ui.ctx().request_repaint();
+        }
         if let Some((rules, save)) = self.alerts.settings(ui.ctx(), theme) {
-            self.alerts.issue = (save && crate::settings::save(rules).is_err())
-                .then_some("无法写入程序旁的 data 目录，新规则仅本次生效");
-            self.alerts.report.rules = rules;
+            self.alerts.issue = (save
+                && self
+                    .data_dir
+                    .as_deref()
+                    .is_none_or(|dir| crate::settings::save(dir, &rules).is_err()))
+            .then_some("无法写入程序旁的 data 目录，新规则仅本次生效");
+            if self.alerts.issue.is_some() {
+                self.page = Page::Alerts;
+            }
+            self.alerts.report.rules = rules.clone();
             if let Some(monitor) = &self.monitor {
                 monitor.configure_alerts(rules);
             }

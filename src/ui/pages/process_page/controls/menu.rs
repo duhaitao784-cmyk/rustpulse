@@ -47,6 +47,7 @@ pub(super) fn show(ui: &Ui, t: Theme, panel: &Panel, at: Pos2) -> Option<Intent>
                 .ok_or(ActionError::Unverified),
             false,
         );
+        let rule = item(ui, t, icons::BELL, "设置应用提醒", Ok(()), false);
         let reveal = item(
             ui,
             t,
@@ -70,6 +71,8 @@ pub(super) fn show(ui: &Ui, t: Theme, panel: &Panel, at: Pos2) -> Option<Intent>
             Some(Intent::History)
         } else if group {
             Some(Intent::GroupHistory)
+        } else if rule {
+            Some(Intent::AlertRule)
         } else if reveal {
             Some(Intent::Run(Action::Reveal))
         } else if end {

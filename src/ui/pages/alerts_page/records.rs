@@ -22,6 +22,11 @@ pub(super) enum Filter {
     Finished,
 }
 
+pub(super) enum ScrollTo {
+    Top,
+    Notification,
+}
+
 enum Review {
     Snapshot,
     Process,
@@ -49,7 +54,7 @@ impl AlertsPage {
         t: Theme,
         paused: bool,
     ) -> Option<(Metric, Instant)> {
-        let has_groups = self.report.rules.group.enabled()
+        let has_groups = self.report.rules.scope_enabled(Scope::Group)
             || self.groups_only
             || self.report.events.iter().any(|e| e.scope == Scope::Group);
         let narrow = ui.available_width() < if has_groups { 900.0 } else { 810.0 };
@@ -137,7 +142,7 @@ impl AlertsPage {
             );
             if click.clicked() {
                 self.groups_only = !self.groups_only;
-                self.scroll_to_latest = true;
+                self.scroll_to = Some(ScrollTo::Top);
                 ui.ctx().request_repaint();
             }
         }
@@ -162,7 +167,7 @@ impl AlertsPage {
             );
             if click.clicked() {
                 self.filter = kind;
-                self.scroll_to_latest = true;
+                self.scroll_to = Some(ScrollTo::Top);
                 ui.ctx().request_repaint();
             }
         }
@@ -205,7 +210,7 @@ impl AlertsPage {
         if entries.is_empty() {
             self.scrolled = false;
             let disabled = !self.report.rules.enabled()
-                || (self.groups_only && !self.report.rules.group.enabled());
+                || (self.groups_only && !self.report.rules.scope_enabled(Scope::Group));
             let (message, tip) = if self.report.error.is_some() {
                 ("采集暂时中断", "等待读数恢复后重新计时")
             } else if self.groups_only && disabled {
@@ -294,8 +299,16 @@ impl AlertsPage {
         let height = if narrow { 94.0 } else { 72.0 };
         let end = self.report.at.unwrap_or_else(Instant::now);
         let mut scroll = egui::ScrollArea::vertical().id_salt(("alert-log", self.filter));
-        if std::mem::take(&mut self.scroll_to_latest) {
-            scroll = scroll.vertical_scroll_offset(0.0);
+        // 同批可能有多条更新的静音记录，打开通知时直接定位第一条非静音记录。
+        let first = entries.iter().position(|e| !e.origin.muted).unwrap_or(0);
+        let step = height + table.spacing().item_spacing.y;
+        let target = self.scroll_to.take();
+        if let Some(ref to) = target {
+            let index = match to {
+                ScrollTo::Top => 0,
+                ScrollTo::Notification => first,
+            };
+            scroll = scroll.vertical_scroll_offset(index as f32 * step);
         }
         let output = scroll
             .min_scrolled_height(0.0)
@@ -318,7 +331,9 @@ impl AlertsPage {
                     }
                 }
             });
-        self.scrolled = output.state.clamped_offset().y > 1.0;
+        self.scrolled = !matches!(target, Some(ScrollTo::Notification))
+            && (output.state.clamped_offset().y > 1.0
+                || first as f32 * step >= output.inner_rect.height());
         open
     }
 }
@@ -369,7 +384,7 @@ fn draw_event(
     };
     let replay = record.clicked().then_some(Review::Process);
     record.on_hover_text(format!(
-        "{}  ·  {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}{delivery}\n点击查看{}最近 10 分钟内的性能历史",
+        "{}  ·  {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}\n{}{delivery}\n点击查看{}最近 10 分钟内的性能历史",
         event.name,
         event.identity(),
         event.trigger.time(),
@@ -379,6 +394,7 @@ fn draw_event(
         peak,
         duration,
         state,
+        event.origin.label(),
         event.scope.label()
     ));
     p.hline(l..=r - 18.0, rect.bottom(), t.border());
@@ -405,11 +421,16 @@ fn draw_event(
     name.wrap = egui::text::TextWrapping::truncate_at_width((end - start).max(1.0));
     let name = p.layout_job(name);
     p.galley(pos2(start, at.y - 11.0 - name.size().y / 2.0), name, t.fg);
-    let pid = if narrow {
+    let mut pid = if narrow {
         format!("PID {}   ·   {}", event.key.pid, event.trigger.time())
     } else {
         format!("PID {}", event.key.pid)
     };
+    if event.origin.muted {
+        pid.push_str("  ·  静音");
+    } else if event.origin.custom {
+        pid.push_str("  ·  专属");
+    }
     p.text(
         pos2(start, at.y + 11.0),
         Align2::LEFT_CENTER,

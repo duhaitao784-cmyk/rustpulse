@@ -1,9 +1,11 @@
 //! 规则和事件只保存检测所需的读数，不依赖进程列表的排序和筛选。
+mod applications;
 pub use super::process_group::Scope;
 use super::{
     ProcessKey,
     process_history::{Member, Readings},
 };
+pub use applications::{AppRule, AppRules, Effective, Origin};
 use chrono::{DateTime, FixedOffset};
 use std::{
     ops::RangeInclusive,
@@ -11,14 +13,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rules {
     pub single: Limits,
     pub group: Limits,
     pub desktop: bool,
+    pub apps: Arc<AppRules>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Limits {
     pub cpu_enabled: bool,
     pub cpu_percent: u8,
@@ -45,24 +49,25 @@ impl Default for Rules {
                 ..single
             },
             desktop: true,
+            apps: Default::default(),
         }
     }
 }
 
 impl Rules {
-    pub fn limits(self, scope: Scope) -> Limits {
+    pub fn limits(&self, scope: Scope) -> Limits {
         match scope {
             Scope::Single => self.single,
             Scope::Group => self.group,
         }
     }
 
-    pub fn valid(self) -> bool {
+    pub fn valid(&self) -> bool {
         self.single.valid() && self.group.valid()
     }
 
-    pub fn enabled(self) -> bool {
-        self.single.enabled() || self.group.enabled()
+    pub fn enabled(&self) -> bool {
+        self.scope_enabled(Scope::Single) || self.scope_enabled(Scope::Group)
     }
 }
 
@@ -171,6 +176,8 @@ pub struct Alert {
     pub key: ProcessKey,
     pub name: Arc<str>,
     pub scope: Scope,
+    /// 记录触发当时的规则来源和静音状态，之后修改规则不改写历史。
+    pub origin: Origin,
     pub metric: Metric,
     pub limit: f64,
     pub seconds: u16,
@@ -227,6 +234,8 @@ pub struct Report {
     pub time: Option<String>,
     pub error: Option<&'static str>,
     pub last_id: u64,
+    /// 与编号分别累计，已被淘汰的静音记录也不会变成未读提醒。
+    pub muted_count: u64,
 }
 
 /// 同一轮超标的多个进程合并通知。每一条完整记录仍然保留在提醒页。

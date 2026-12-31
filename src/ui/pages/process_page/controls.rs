@@ -5,7 +5,7 @@ pub use history::Replay;
 
 use crate::{
     actions::{self, Access, Action, ActionError},
-    model::{Process, ProcessKey},
+    model::{Process, ProcessKey, alerts::Scope},
     ui::{LiveView, theme::Theme},
 };
 use egui::{Align2, Context, Frame, Order, Pos2, RichText, Ui, vec2};
@@ -18,12 +18,14 @@ use std::{
 #[derive(Default)]
 pub(super) struct ProcessControls {
     panel: Option<Panel>,
+    pub(super) alert_rule: Option<(String, Scope)>,
     pending: Option<Pending>,
     notice: Option<Notice>,
 }
 
 struct Panel {
     process: Process,
+    rule_scope: Scope,
     history: history::History,
     access: Access,
     view: View,
@@ -40,6 +42,7 @@ enum View {
 }
 
 enum Intent {
+    AlertRule,
     Details,
     History,
     GroupHistory,
@@ -65,15 +68,18 @@ impl ProcessControls {
         self.panel.is_some()
     }
 
-    pub fn open(&mut self, process: &Process, at: Pos2, details: bool) {
-        self.open_view(
+    pub fn open(&mut self, process: &Process, at: Pos2, details: bool, grouped: bool) {
+        if let Some(panel) = self.open_view(
             process,
             if details {
                 View::Details
             } else {
                 View::Menu(at)
             },
-        );
+        ) && grouped
+        {
+            panel.rule_scope = Scope::Group;
+        }
     }
 
     pub fn open_history(&mut self, process: &Process, grouped: bool) {
@@ -97,6 +103,7 @@ impl ProcessControls {
         Some(
             self.panel.insert(Panel {
                 process: process.clone(),
+                rule_scope: Scope::Single,
                 history: history::History::default(),
                 unavailable: matches!(access.path, Err(ActionError::Gone | ActionError::Changed))
                     .then_some(ActionError::Gone),
@@ -152,6 +159,10 @@ impl ProcessControls {
             };
             if let Some(intent) = next {
                 match intent {
+                    Intent::AlertRule => {
+                        self.alert_rule = Some((panel.process.name.clone(), panel.rule_scope));
+                        self.panel = None;
+                    }
                     Intent::Details => panel.view = View::Details,
                     Intent::History => panel.view = View::History,
                     Intent::GroupHistory => {

@@ -2,7 +2,9 @@
 use super::Reading;
 use crate::model::{
     MAX_SAMPLE_GAP, ProcessKey, Sample, Snapshot,
-    alerts::{Alert, AlertSnapshot, Leader, Metric, Notice, Report, Rules, Scope, Status},
+    alerts::{
+        Alert, AlertSnapshot, Effective, Leader, Metric, Notice, Report, Rules, Scope, Status,
+    },
     process_history::Readings,
 };
 use std::{
@@ -24,14 +26,22 @@ struct Target<'a> {
     name: &'a str,
     members: usize,
     readings: Readings,
+    rule: Effective,
     covered: [bool; 2],
 }
 
 struct Streak {
+    name: Arc<str>,
     since: Instant,
     start: chrono::DateTime<chrono::FixedOffset>,
     peak: Arc<AlertSnapshot>,
     alert: Option<Alert>,
+}
+
+impl Streak {
+    fn matches_name(&self, name: &str) -> bool {
+        self.name.as_ref() == name || self.name.to_lowercase() == name.to_lowercase()
+    }
 }
 
 #[derive(Default)]
@@ -40,6 +50,7 @@ pub(super) struct Detector {
     streaks: HashMap<Track, Streak>,
     finished: VecDeque<Alert>,
     last_id: u64,
+    muted_count: u64,
     at: Option<Instant>,
     time: Option<String>,
     error: Option<&'static str>,
@@ -58,23 +69,30 @@ impl Detector {
     }
 
     pub fn configure(&mut self, rules: Rules) {
-        // 每个范围的持续时间只影响本范围。后台通知开关不改变任何连续计时。
+        // 逐条比较实际生效的阈值，静音、后台通知及其他应用的编辑都不打断计时。
+        let changed = |name: &str, scope: Scope, metric: Metric| {
+            let old = self.rules.effective(name, scope).limits;
+            let new = rules.effective(name, scope).limits;
+            metric.limit(old) != metric.limit(new) || old.seconds != new.seconds
+        };
+        self.streaks.retain(|&(_, scope, metric), streak| {
+            if changed(&streak.name, scope, metric) {
+                finish(&mut self.finished, streak, Status::RuleChanged);
+                return false;
+            }
+            true
+        });
         for (scope, leaders) in [
             (Scope::Single, &mut self.leaders),
             (Scope::Group, &mut self.group_leaders),
         ] {
-            let old = self.rules.limits(scope);
-            let new = rules.limits(scope);
             for metric in Metric::ALL {
-                if metric.limit(new) != metric.limit(old) || new.seconds != old.seconds {
-                    self.streaks.retain(|&(_, range, kind), streak| {
-                        if (range, kind) != (scope, metric) {
-                            return true;
-                        }
-                        finish(&mut self.finished, streak, Status::RuleChanged);
-                        false
-                    });
-                    leaders[metric as usize] = None;
+                let leader = &mut leaders[metric as usize];
+                if leader
+                    .as_ref()
+                    .is_some_and(|l| changed(&l.name, scope, metric))
+                {
+                    *leader = None;
                 }
             }
         }
@@ -95,7 +113,7 @@ impl Detector {
         // 恢复或退出时只更新状态，不让点击中的行因重排变成另一个进程。
         events.sort_unstable_by_key(|e| std::cmp::Reverse(e.id));
         Some(Report {
-            rules: self.rules,
+            rules: self.rules.clone(),
             leaders: self.leaders.clone(),
             group_leaders: self.group_leaders.clone(),
             events,
@@ -103,6 +121,7 @@ impl Detector {
             time: self.time.clone(),
             error: self.error,
             last_id: self.last_id,
+            muted_count: self.muted_count,
         })
     }
 
@@ -141,7 +160,8 @@ impl Detector {
         self.error = None;
         let mut notice: Option<Notice> = None;
         let mut previous = std::mem::take(&mut self.streaks);
-        if self.rules.single.enabled() {
+        let rules = self.rules.clone();
+        if rules.scope_enabled(Scope::Single) {
             let singles = snapshot
                 .processes
                 .iter()
@@ -149,6 +169,7 @@ impl Detector {
                 .map(|p| Target {
                     key: p.key,
                     name: &p.name,
+                    rule: rules.effective(&p.name, Scope::Single),
                     members: 1,
                     readings: Readings {
                         cpu_percent: p.cpu_percent.filter(|n| (0.0..=100.0).contains(n)),
@@ -160,8 +181,8 @@ impl Detector {
                 });
             self.leaders = self.scan(snapshot, Scope::Single, singles, &mut previous, &mut notice);
         }
-        if self.rules.group.enabled() {
-            let groups = groups::targets(sample, self.rules.group, &previous);
+        if rules.scope_enabled(Scope::Group) {
+            let groups = groups::targets(sample, &rules, &previous);
             self.group_leaders =
                 self.scan(snapshot, Scope::Group, groups, &mut previous, &mut notice);
         }
@@ -189,20 +210,27 @@ impl Detector {
         previous: &mut HashMap<Track, Streak>,
         notice: &mut Option<Notice>,
     ) -> [Option<Leader>; 2] {
-        let limits = self.rules.limits(scope);
         let at = snapshot.sample.at;
         let wall_at = snapshot.wall_at;
         // 只在产生快照时计算本轮该指标的组内排行，每轮每个指标至多一次。
         let mut rankings = [None, None];
         let mut leaders: [Option<(Target, f64)>; 2] = [None, None];
         for target in targets {
+            let limits = target.rule.limits;
             for metric in Metric::ALL {
+                let index = metric as usize;
+                let key = (target.key, scope, metric);
+                // 即使实例标识没变，名称变化后也不能沿用另一应用的计时和快照。
+                let mut prior = previous.remove(&key);
+                if let Some(streak) = &mut prior
+                    && !streak.matches_name(target.name)
+                {
+                    finish(&mut self.finished, streak, Status::Interrupted);
+                    prior = None;
+                }
                 let Some(limit) = metric.limit(limits) else {
                     continue;
                 };
-                let index = metric as usize;
-                let key = (target.key, scope, metric);
-                let prior = previous.remove(&key);
                 let Some(value) = metric.reading(target.readings) else {
                     if let Some(mut streak) = prior {
                         finish(&mut self.finished, &mut streak, Status::Interrupted);
@@ -250,6 +278,7 @@ impl Detector {
                 };
                 // 从第一帧超限开始留峰值，即使峰值出现在达到持续时间之前。
                 let mut streak = prior.unwrap_or_else(|| Streak {
+                    name: target.name.into(),
                     since: at,
                     start: wall_at,
                     peak: capture(),
@@ -265,11 +294,15 @@ impl Detector {
                     alert.peak = streak.peak.clone();
                 } else if duration >= Duration::from_secs(limits.seconds.into()) {
                     self.last_id += 1;
+                    let origin = target.rule.origin;
+                    let notify = self.rules.desktop && !origin.muted;
+                    self.muted_count += u64::from(origin.muted);
                     let event = Alert {
                         id: self.last_id,
                         key: target.key,
-                        name: target.name.into(),
+                        name: streak.name.clone(),
                         scope,
+                        origin,
                         metric,
                         limit,
                         seconds: limits.seconds,
@@ -285,10 +318,11 @@ impl Detector {
                         status: Status::Active,
                         notification: notice
                             .as_ref()
+                            .filter(|_| notify)
                             .map(|batch| batch.first.notification.clone())
                             .unwrap_or_default(),
                     };
-                    if self.rules.desktop {
+                    if notify {
                         match notice {
                             Some(batch) => batch.count += 1,
                             None => {

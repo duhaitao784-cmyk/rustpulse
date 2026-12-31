@@ -39,13 +39,17 @@ impl ProcessPage {
         self.controls.is_open()
     }
 
+    pub fn take_alert_rule(&mut self) -> Option<(String, crate::model::alerts::Scope)> {
+        self.controls.alert_rule.take()
+    }
+
     pub(super) fn data(&self) -> &[Process] {
         &self.list.data
     }
 
     pub(super) fn open_owner(&mut self, key: ProcessKey, at: egui::Pos2, details: bool) {
         if let Some(process) = self.list.data.iter().find(|p| p.key == key) {
-            self.controls.open(process, at, details);
+            self.controls.open(process, at, details, false);
         }
     }
 
@@ -313,6 +317,7 @@ impl ProcessPage {
                                 .or_else(|| ui.ctx().pointer_interact_pos())
                                 .unwrap_or(rect.center()),
                             click.double_clicked(),
+                            usage.members > 1,
                         );
                         ui.ctx().request_repaint();
                     } else if click.clicked() {

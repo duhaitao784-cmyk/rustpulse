@@ -24,6 +24,7 @@ pub struct AlertsPage {
     pub report: Report,
     pub issue: Option<&'static str>,
     seen: u64,
+    seen_id: u64,
     toast: Option<toast::Toast>,
     editor: Option<Editor>,
     details: Option<details::Details>,
@@ -31,7 +32,7 @@ pub struct AlertsPage {
     filter: records::Filter,
     scope: Scope,
     groups_only: bool,
-    scroll_to_latest: bool,
+    scroll_to: Option<records::ScrollTo>,
     scrolled: bool,
 }
 
@@ -40,13 +41,13 @@ impl AlertsPage {
         if let Some(details) = &mut self.details {
             details.update(&report);
         }
-        if !report.rules.group.enabled() {
+        if !report.rules.scope_enabled(Scope::Group) {
             self.scope = Scope::Single;
-        } else if !report.rules.single.enabled() {
+        } else if !report.rules.scope_enabled(Scope::Single) {
             self.scope = Scope::Group;
         }
         // 后台累积的已结束提醒可能已超过保留数量，使用仍能查看的最新记录。
-        if let Some(event) = report.events.first()
+        if let Some(event) = report.events.iter().find(|e| !e.origin.muted)
             && event.id > self.report.last_id
         {
             self.toast = Some(toast::Toast::new(event));
@@ -55,7 +56,10 @@ impl AlertsPage {
     }
 
     pub fn unread(&self) -> u64 {
-        self.report.last_id.saturating_sub(self.seen)
+        self.report
+            .last_id
+            .saturating_sub(self.report.muted_count)
+            .saturating_sub(self.seen)
     }
 
     pub fn modal_open(&self) -> bool {
@@ -69,12 +73,12 @@ impl AlertsPage {
     pub fn reveal_latest(&mut self) {
         self.filter = records::Filter::All;
         self.groups_only = false;
-        if let Some(event) = self.report.events.first()
-            && self.report.rules.limits(event.scope).enabled()
+        if let Some(event) = self.report.events.iter().find(|e| !e.origin.muted)
+            && self.report.rules.scope_enabled(event.scope)
         {
             self.scope = event.scope;
         }
-        self.scroll_to_latest = true;
+        self.scroll_to = Some(records::ScrollTo::Notification);
     }
 
     pub fn show(
@@ -128,10 +132,12 @@ impl AlertsPage {
                 .report
                 .events
                 .iter()
-                .take_while(|e| e.id > self.seen)
+                .take_while(|e| e.id > self.seen_id)
+                .filter(|e| !e.origin.muted)
                 .all(|e| self.includes(e))
         {
-            self.seen = self.report.last_id;
+            self.seen_id = self.report.last_id;
+            self.seen = self.report.last_id.saturating_sub(self.report.muted_count);
             self.toast = None;
         }
         // 从快照进入只读曲线后，Esc 先返回原快照，再回到原筛选。
@@ -147,7 +153,7 @@ impl AlertsPage {
 
     fn header(&mut self, ui: &Ui, t: Theme, top: Rect, title: Rect) {
         let p = ui.painter();
-        let rules = self.report.rules;
+        let rules = &self.report.rules;
         let (state, fg) = if self.report.error.is_some() {
             ("采集异常", t.danger)
         } else if !rules.enabled() {
@@ -157,7 +163,7 @@ impl AlertsPage {
         } else {
             ("检测中", t.green)
         };
-        let both = rules.group.enabled() && rules.single.enabled();
+        let both = rules.scope_enabled(Scope::Group) && rules.scope_enabled(Scope::Single);
         let offset = if both { 178.0 } else { 0.0 };
         if !both || top.width() >= 528.0 {
             status_chip(p, title, state, None, fg);
@@ -226,7 +232,7 @@ impl AlertsPage {
         )
         .clicked()
         {
-            self.editor = Some(Editor::new(rules, self.scope));
+            self.editor = Some(Editor::new(rules.clone(), self.scope));
             ui.ctx().request_repaint();
         }
     }
@@ -234,8 +240,6 @@ impl AlertsPage {
     fn card(&self, ui: &Ui, t: Theme, area: Rect, metric: Metric, small: bool) {
         let p = ui.painter();
         panel(p, area, t);
-        let rules = self.report.rules.limits(self.scope);
-        let limit = metric.limit(rules);
         let group = self.scope == Scope::Group;
         let leaders = if group {
             &self.report.group_leaders
@@ -243,6 +247,12 @@ impl AlertsPage {
             &self.report.leaders
         };
         let leader = leaders[metric as usize].as_ref();
+        let effective = leader.map(|l| self.report.rules.effective(&l.name, self.scope));
+        let rules =
+            effective.map_or_else(|| self.report.rules.limits(self.scope), |rule| rule.limits);
+        let origin = effective.map(|rule| rule.origin).unwrap_or_default();
+        let limit = metric.limit(rules);
+        let waiting = limit.is_none() && self.report.rules.has_custom_metric(self.scope, metric);
         let (glyph, color) = style(metric, t);
         let fg = if limit.is_some() { color } else { t.muted };
         let y = if small {
@@ -271,7 +281,14 @@ impl AlertsPage {
         );
         let value = leader.map_or_else(|| "—".into(), |v| metric.display(v.value));
         let condition = limit.map_or_else(
-            || "已关闭".into(),
+            || {
+                if waiting {
+                    "等待匹配应用"
+                } else {
+                    "已关闭"
+                }
+                .into()
+            },
             |n| {
                 if small {
                     format!("≥ {}  ·  {} 秒", metric.threshold(n), rules.seconds)
@@ -297,7 +314,11 @@ impl AlertsPage {
             );
             return;
         }
-        let (status, state_color) = card_status(leader, rules, limit, t);
+        let (status, state_color) = if waiting {
+            ("暂无读数".to_owned(), t.muted)
+        } else {
+            card_status(leader, rules, limit, t)
+        };
         p.circle_filled(
             pos2(
                 r - p
@@ -394,7 +415,13 @@ impl AlertsPage {
         p.text(
             pos2(l + 22.0, bottom),
             Align2::LEFT_CENTER,
-            "提醒条件",
+            if origin.custom || origin.muted {
+                origin.label()
+            } else if waiting {
+                "应用规则"
+            } else {
+                "提醒条件"
+            },
             FontId::proportional(13.0),
             t.muted,
         );

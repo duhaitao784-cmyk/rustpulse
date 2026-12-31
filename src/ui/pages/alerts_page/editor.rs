@@ -1,19 +1,33 @@
+mod applications;
 use super::{AlertsPage, Rules, Theme};
-use crate::model::alerts::{Limits, Scope};
+use crate::model::alerts::{AppRules, Limits, Scope};
 use crate::ui::{
     components::{action, icon, modal, row, segment},
     theme::{serif, strong},
 };
+use applications::Form;
 use egui::{
     Align2, Context, FontId, Frame, Rect, ScrollArea, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
 use egui_phosphor::regular as icons;
+use std::sync::Arc;
 
 pub(super) struct Editor {
     scope: Scope,
     single: Draft,
     group: Draft,
     desktop: bool,
+    apps: Arc<AppRules>,
+    managing: bool,
+    muted_only: bool,
+    removing: Option<usize>,
+    form: Option<Form>,
+    alternate: Option<Form>,
+}
+
+enum Choice {
+    Cancel,
+    Apply(bool),
 }
 
 struct Draft {
@@ -33,6 +47,9 @@ impl AlertsPage {
         let dialog = modal(ctx, t, "alert-settings", margin).show(ctx, |ui| {
             ui.set_width((bounds.width() - 76.0).min(545.0));
             ui.spacing_mut().item_spacing.y = 0.0;
+            if editor.form.is_some() {
+                return editor.edit_app(ui, t, compact);
+            }
             let head = row(ui, 31.0);
             icon(
                 ui.painter(),
@@ -50,32 +67,58 @@ impl AlertsPage {
             );
             let restore =
                 Rect::from_center_size(head.right_center() - vec2(43.0, 0.0), vec2(86.0, 28.0));
-            if button(ui, t, restore, "恢复默认", false)
-                .on_hover_text("同时重置单进程、进程组规则和后台通知，应用后生效。")
+            if editor.managing {
+                if button(ui, t, restore, "添加规则", true).clicked() {
+                    editor.start_app(String::new(), editor.scope, false);
+                    ctx.request_repaint();
+                }
+            } else if button(ui, t, restore, "恢复默认", false)
+                .on_hover_text("重置两套全局规则和后台通知，保留应用规则与静音名单。")
                 .clicked()
             {
-                *editor = Editor::new(Rules::default(), editor.scope);
+                let defaults = Rules::default();
+                editor.single = Draft::new(defaults.single);
+                editor.group = Draft::new(defaults.group);
+                editor.desktop = defaults.desktop;
                 ctx.request_repaint();
             }
             ui.add_space(if compact { 5.0 } else { 11.0 });
             editor.tabs(ui, t);
             ui.add_space(4.0);
-            ScrollArea::vertical()
-                .id_salt("alert-settings-content")
-                .max_height(bounds.height() - if compact { 182.0 } else { 218.0 })
-                .auto_shrink([false, true])
-                .show(ui, |ui| editor.fields(ui, t, compact));
+            let height = bounds.height() - if compact { 182.0 } else { 218.0 };
+            if editor.managing {
+                editor.list(ui, t, compact, height);
+            } else {
+                ScrollArea::vertical()
+                    .id_salt("alert-settings-content")
+                    .max_height(height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| editor.fields(ui, t, compact));
+            }
             let settings = editor.values();
             let hint = row(ui, if compact { 28.0 } else { 37.0 });
             let hidden;
-            let (message, color) = match settings {
-                Err((scope, error)) if scope != editor.scope => {
+            let (message, color) = match &settings {
+                Err((scope, error)) if editor.managing || *scope != editor.scope => {
                     hidden = format!("请检查「{}」设置。{error}", scope.label());
                     (hidden.as_str(), t.danger)
                 }
-                Err((_, error)) => (error, t.danger),
+                Err((_, error)) => (*error, t.danger),
+                Ok(_) if editor.managing => (
+                    "专属规则优先，停用或删除后沿用全局规则。应用后生效。",
+                    t.muted,
+                ),
                 Ok(rules) if !rules.enabled() => {
-                    ("两套规则均已关闭，应用后将停止新提醒。", t.amber)
+                    ("所有检测均已关闭，应用后将停止新提醒。", t.amber)
+                }
+                Ok(rules)
+                    if !rules.limits(editor.scope).enabled()
+                        && rules.scope_enabled(editor.scope) =>
+                {
+                    (
+                        "此范围的全局检测已关闭，已启用的应用专属规则仍会检测。",
+                        t.muted,
+                    )
                 }
                 Ok(rules) if !rules.limits(editor.scope).enabled() => (
                     "开启 CPU 或内存检测后，即可设置对应阈值和持续时间。",
@@ -98,45 +141,27 @@ impl AlertsPage {
             );
             ui.add_space(if compact { 4.0 } else { 6.0 });
             let footer = row(ui, 36.0);
-            let right = footer.right_center();
-            let cancel = Rect::from_center_size(right - vec2(287.0, 0.0), vec2(76.0, 36.0));
-            if button(ui, t, cancel, "取消", false).clicked() {
-                return Some(None);
-            }
-            let session = Rect::from_center_size(right - vec2(185.0, 0.0), vec2(108.0, 36.0));
-            let save = Rect::from_center_size(right - vec2(60.0, 0.0), vec2(120.0, 36.0));
-            let (once, remember) = ui
-                .add_enabled_ui(settings.is_ok(), |ui| {
-                    (
-                        button(ui, t, session, "仅本次应用", false).clicked(),
-                        button(ui, t, save, "保存并应用", true)
-                            .on_hover_text(r"保存到程序目录下的 data\alerts.ini，重启后继续使用。")
-                            .clicked(),
-                    )
-                })
-                .inner;
-            if let Ok(rules) = settings
-                && (once || remember)
-            {
-                return Some(Some((rules, remember)));
-            }
-            None
+            apply_buttons(ui, t, footer, settings.is_ok())
         });
-        if dialog.should_close() {
-            self.editor = None;
-        } else if let Some(choice) = dialog.inner {
-            if let Some((rules, _)) = choice {
-                self.scope = if rules.group.enabled()
-                    && (editor.scope == Scope::Group || !rules.single.enabled())
-                {
-                    Scope::Group
-                } else {
-                    Scope::Single
-                };
+        if dialog.should_close() || matches!(dialog.inner, Some(Choice::Cancel)) {
+            if editor.form.as_ref().is_some_and(|f| !f.quick) {
+                editor.form = None;
+            } else {
+                self.editor = None;
             }
+            ctx.request_repaint();
+        } else if let Some(Choice::Apply(save)) = dialog.inner {
+            let rules = editor.values().ok()?;
+            self.scope = if rules.scope_enabled(Scope::Group)
+                && (editor.scope == Scope::Group || !rules.scope_enabled(Scope::Single))
+            {
+                Scope::Group
+            } else {
+                Scope::Single
+            };
             self.editor = None;
             ctx.request_repaint();
-            return choice;
+            return Some((rules, save));
         }
         None
     }
@@ -149,6 +174,12 @@ impl Editor {
             single: Draft::new(rules.single),
             group: Draft::new(rules.group),
             desktop: rules.desktop,
+            apps: rules.apps,
+            managing: false,
+            muted_only: false,
+            removing: None,
+            form: None,
+            alternate: None,
         }
     }
 
@@ -157,27 +188,48 @@ impl Editor {
             single: self.single.values().map_err(|e| (Scope::Single, e))?,
             group: self.group.values().map_err(|e| (Scope::Group, e))?,
             desktop: self.desktop,
+            apps: self.apps.clone(),
         })
     }
 
     fn tabs(&mut self, ui: &mut Ui, t: Theme) {
         let bar = row(ui, 34.0);
-        let rail = Rect::from_min_size(bar.min, vec2(162.0, bar.height()));
+        let rail = Rect::from_min_size(bar.min, vec2(246.0, bar.height()));
         ui.painter().rect_filled(rail, 9, t.rail);
         for (i, scope) in [Scope::Single, Scope::Group].into_iter().enumerate() {
             let area = Rect::from_min_size(
                 rail.min + vec2(3.0 + i as f32 * 78.0, 3.0),
                 vec2(78.0, 28.0),
             );
-            let selected = (scope == self.scope).then_some(t.accent);
+            let selected = (!self.managing && scope == self.scope).then_some(t.accent);
             if segment(ui, t, area, ("alert-scope", scope), scope.label(), selected).clicked() {
                 self.scope = scope;
+                self.managing = false;
+                self.removing = None;
                 ui.ctx().request_repaint();
             }
         }
+        let apps = Rect::from_min_size(rail.min + vec2(159.0, 3.0), vec2(84.0, 28.0));
+        if segment(
+            ui,
+            t,
+            apps,
+            "app-rules",
+            "应用规则",
+            self.managing.then_some(t.accent),
+        )
+        .clicked()
+        {
+            self.managing = true;
+            ui.ctx().request_repaint();
+        }
+        if self.managing {
+            self.filter(ui, t, bar);
+            return;
+        }
         let hint = match self.scope {
-            Scope::Single => "按每个进程自身的占用独立检测",
-            Scope::Group => "按主进程及其全部后代的合计占用检测",
+            Scope::Single => "全局 · 每个进程独立检测",
+            Scope::Group => "全局 · 主进程及全部后代",
         };
         ui.painter().text(
             bar.right_center(),
@@ -415,9 +467,32 @@ fn switch(ui: &Ui, t: Theme, center: egui::Pos2, title: &str, on: &mut bool) {
     }
 }
 
+fn apply_buttons(ui: &mut Ui, t: Theme, footer: Rect, enabled: bool) -> Option<Choice> {
+    let right = footer.right_center();
+    let cancel = Rect::from_center_size(right - vec2(287.0, 0.0), vec2(76.0, 36.0));
+    if button(ui, t, cancel, "取消", false).clicked() {
+        return Some(Choice::Cancel);
+    }
+    let session = Rect::from_center_size(right - vec2(185.0, 0.0), vec2(108.0, 36.0));
+    let save = Rect::from_center_size(right - vec2(60.0, 0.0), vec2(120.0, 36.0));
+    let (once, remember) = ui
+        .add_enabled_ui(enabled, |ui| {
+            (
+                button(ui, t, session, "仅本次应用", false).clicked(),
+                button(ui, t, save, "保存并应用", true)
+                    .on_hover_text(r"保存到程序目录下的 data\alerts.ini，重启后继续使用。")
+                    .clicked(),
+            )
+        })
+        .inner;
+    (enabled && (once || remember)).then_some(Choice::Apply(remember))
+}
+
 fn button(ui: &Ui, t: Theme, rect: Rect, label: &str, primary: bool) -> egui::Response {
     let click = action(ui, rect, ("rules-button", label));
-    let bg = if primary {
+    let bg = if !ui.is_enabled() {
+        t.rail
+    } else if primary {
         t.accent
     } else if click.hovered() || click.has_focus() {
         t.line
@@ -430,7 +505,13 @@ fn button(ui: &Ui, t: Theme, rect: Rect, label: &str, primary: bool) -> egui::Re
         Align2::CENTER_CENTER,
         label,
         strong(14.0),
-        if primary { t.bg } else { t.fg },
+        if !ui.is_enabled() {
+            t.muted
+        } else if primary {
+            t.bg
+        } else {
+            t.fg
+        },
     );
     click
 }

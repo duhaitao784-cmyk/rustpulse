@@ -6,6 +6,7 @@ use crate::model::{
 };
 use std::sync::Arc;
 
+mod applications;
 mod snapshots;
 
 fn memory_event(w: &mut Window) -> Alert {
@@ -36,6 +37,7 @@ fn memory_event(w: &mut Window) -> Alert {
     let event = Alert {
         id: 1,
         scope: Scope::Single,
+        origin: Default::default(),
         key: process.key,
         name: process.name.as_str().into(),
         metric: Metric::Memory,
@@ -86,7 +88,7 @@ fn group_and_single_settings_remain_independent_and_restore_together() {
         assert_eq!(w.app.alerts.report.rules, Rules::default());
         w.click("仅本次应用");
         w.draw(vec![]);
-        let rules = w.app.alerts.report.rules;
+        let rules = &w.app.alerts.report.rules;
         assert_eq!(
             rules.single,
             Limits {
