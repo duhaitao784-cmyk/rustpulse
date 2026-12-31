@@ -1,10 +1,11 @@
 use super::*;
 use crate::model::{
-    Metrics, ProcessState, Sample, alerts::NotificationResult, network::NetworkSnapshot,
+    Metrics, Process, ProcessState, Sample, alerts::NotificationResult, network::NetworkSnapshot,
 };
 use std::time::SystemTime;
 
 mod group;
+mod snapshots;
 
 fn process(id: u32, cpu: f32, mib: u64) -> Process {
     Process {
@@ -69,10 +70,10 @@ fn exact_boundary_is_based_on_elapsed_time_not_frame_count_and_spikes_rearm() {
     }
     let first = tick(5400, 50.0).unwrap().first;
     assert_eq!(
-        (first.metric, first.duration.as_secs(), first.peak),
+        (first.metric, first.duration.as_secs(), first.peak.value),
         (Metric::Cpu, 3, 88.0)
     );
-    assert_eq!(first.triggered, start + Duration::from_millis(5400));
+    assert_eq!(first.trigger.at, start + Duration::from_millis(5400));
     for i in 6..20 {
         assert!(tick(i * 1000, 97.0).is_none());
     }
@@ -86,7 +87,7 @@ fn exact_boundary_is_based_on_elapsed_time_not_frame_count_and_spikes_rearm() {
     assert_eq!(report.events[0].status, Status::Active);
     let ended = &report.events[1];
     assert_eq!(
-        (ended.status, ended.value, ended.peak),
+        (ended.status, ended.trigger.value, ended.peak.value),
         (Status::Recovered, 50.0, 97.0)
     );
     assert!(d.take_report().is_none());
@@ -268,7 +269,7 @@ fn recovering_does_not_change_the_trigger_order_or_timestamp() {
             let report = detector.take_report().unwrap();
             let first = &report.events[0];
             assert_eq!((first.id, first.metric), (2, Metric::Cpu));
-            assert_eq!(first.triggered, now + Duration::from_secs(4));
+            assert_eq!(first.trigger.at, now + Duration::from_secs(4));
             assert_eq!(
                 first.status,
                 if second == 4 {

@@ -5,7 +5,11 @@ use super::{
     Process, ProcessKey, Sample,
     process_group::{self, Usage},
 };
-use std::{collections::VecDeque, sync::Arc, time::Instant};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::Instant,
+};
 
 #[derive(Debug)]
 pub struct SamplePoint {
@@ -91,6 +95,14 @@ struct Point {
 }
 
 impl Point {
+    fn member(&self) -> Member {
+        Member {
+            key: self.identity.key,
+            name: self.identity.name.clone(),
+            readings: self.readings(),
+        }
+    }
+
     fn readings(&self) -> Readings {
         let valid = |v: f32| (v.is_finite() && v >= 0.0).then_some(v);
         Readings {
@@ -280,13 +292,51 @@ impl Frame {
             .iter()
             .filter(|p| range.contains(&(p.preorder as usize)))
         {
-            members.push(Member {
-                key: p.identity.key,
-                name: p.identity.name.clone(),
-                readings: p.readings(),
-            });
+            members.push(p.member());
         }
         members
+    }
+
+    /// 同一采样中多层组可能同时刷新峰值。按子树自底向上合并前五名，
+    /// 子组中未入榜的成员也不可能进入父组前五，深链无需反复展开整棵子树。
+    pub fn top_members_by_group(
+        &self,
+        score: impl Fn(Readings) -> Option<f64>,
+    ) -> HashMap<ProcessKey, Vec<Member>> {
+        let mut order = vec![(0, 1); self.points.len()];
+        for (i, point) in self.points.iter().enumerate() {
+            order[point.preorder as usize].0 = i;
+        }
+        for group in self.groups.iter() {
+            order[self.points[group.index].preorder as usize].1 = group.members as usize;
+        }
+        let mut result = HashMap::with_capacity(self.groups.len());
+        let mut candidates = Vec::new();
+        for (start, (index, count)) in order.into_iter().enumerate().rev() {
+            let point = &self.points[index];
+            if let Some(value) = score(point.readings()) {
+                candidates.push((start, value, point));
+            }
+            if count == 1 {
+                continue;
+            }
+            // 每个已合并的分支都使用自己的起点作标记，栈尾恰好是当前子树。
+            let first = candidates.partition_point(|(pos, _, _)| *pos >= start + count);
+            candidates[first..].sort_unstable_by(|a, b| {
+                b.1.total_cmp(&a.1)
+                    .then(a.2.identity.key.pid.cmp(&b.2.identity.key.pid))
+            });
+            candidates.truncate(first + super::history::LIMIT);
+            let top = candidates[first..]
+                .iter_mut()
+                .map(|(pos, _, p)| {
+                    *pos = start;
+                    p.member()
+                })
+                .collect();
+            result.insert(point.identity.key, top);
+        }
+        result
     }
 }
 
@@ -483,6 +533,40 @@ mod tests {
     }
 
     #[test]
+    fn bounded_rankings_match_full_subtree_sort_even_with_ties_and_unverified_parents() {
+        let mut rows: Vec<_> = (1..=360)
+            .rev()
+            .map(|pid| {
+                let mut p = child(pid, pid / 3);
+                p.cpu_percent = (pid % 7 != 0).then_some((pid % 11) as f32);
+                if pid % 13 == 0 {
+                    p.key.started = None;
+                }
+                p
+            })
+            .collect();
+        for _ in 0..3 {
+            rows.rotate_left(29);
+            let frame = Frame::capture(&rows);
+            let score = |r: Readings| r.cpu_percent.map(f64::from);
+            let tops = frame.top_members_by_group(score);
+            assert_eq!(tops.len(), frame.groups.len());
+            for group in frame.groups() {
+                let mut all = frame.members(group.key);
+                all.retain(|m| score(m.readings).is_some());
+                all.sort_by(|a, b| {
+                    score(b.readings)
+                        .partial_cmp(&score(a.readings))
+                        .unwrap()
+                        .then(a.key.pid.cmp(&b.key.pid))
+                });
+                let keys = |rows: &[Member]| rows.iter().map(|m| m.key).collect::<Vec<_>>();
+                assert_eq!(keys(&tops[&group.key]), keys(&all[..5.min(all.len())]));
+            }
+        }
+    }
+
+    #[test]
     fn leaf_frames_do_not_store_duplicate_totals_and_deep_chains_are_iterative() {
         let mut all: Vec<_> = (1..=10_000).rev().map(process).collect();
         assert!(Frame::capture(&all).groups.is_empty());
@@ -494,6 +578,10 @@ mod tests {
         assert_eq!(frame.group(process(1).key).unwrap().members, 10_000);
         assert_eq!(frame.group(process(10_000).key), None);
         assert_eq!(frame.members(process(2).key).len(), 9_999);
+        let top = frame.top_members_by_group(|r| r.memory_bytes.map(|n| n as f64));
+        assert_eq!(top.len(), 9999);
+        assert_eq!(top[&process(1).key][4].key.pid, 9996);
+        assert_eq!(top[&process(9999).key].len(), 2);
         assert!(std::mem::size_of::<Point>() <= 40);
         assert!(std::mem::size_of::<GroupPoint>() <= 48);
     }

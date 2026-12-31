@@ -162,7 +162,7 @@ impl Icon {
             event.name.chars().take(48).collect::<String>(),
             event.identity(),
             event.metric.label(),
-            event.metric.display(event.value),
+            event.metric.display(event.trigger.value),
             event.duration.as_secs(),
         ));
         // SAFETY: 修改本线程创建的图标，字符串为有界且以零结尾的 UTF-16。

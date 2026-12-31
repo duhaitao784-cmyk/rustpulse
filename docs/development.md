@@ -69,6 +69,7 @@ git config --local push.followTags true
 - [src/model/process_history.rs](../src/model/process_history.rs) 按 PID 和完整启动时间查找单进程读数。每帧按已断环的进程树迭代生成深度优先序号，子树起点与成员数确定当时的成员范围。仅为当帧有后代且能核实身份的进程额外保存子树合计。相邻帧复用未变化的名称和身份，旧帧可独立释放。与整机曲线共用采样时间、暂停补齐和 10 分钟淘汰规则。
 - [summary.rs](../src/model/process_history/summary.rs) 汇总单个实例的有效读数，按连续采样的实际间隔估算读写总量。[resources.rs](../src/ui/pages/lifecycle_page/resources.rs) 为当前查看的追踪记录缓存摘要，身份或缓存边界变化时重新计算。
 - [src/model/alerts.rs](../src/model/alerts.rs) 定义两套阈值与提醒记录。[src/monitor/alerts.rs](../src/monitor/alerts.rs) 在合并采样之前，按进程实例、检测范围和资源分别计时。[groups.rs](../src/monitor/alerts/groups.rs) 复用历史帧中的子树合计与深度优先序，按指标排除重复的嵌套提醒。
+- 提醒从第一帧超限开始保留峰值，触发和峰值同帧时共享一份 `AlertSnapshot`。快照包含原始采样时刻、本地时间、有效读数、成员数和至多五个成员，不引用整帧。需要组排行时，`Frame::top_members_by_group` 按深度优先序倒序合并候选，每帧每个指标至多计算一次。
 - [src/desktop/win.rs](../src/desktop/win.rs) 在独立线程发送 Windows 后台提醒。[src/settings.rs](../src/settings.rs) 读取、校验和保存提醒规则。单进程字段沿用旧键名，进程组的五个字段以 `group_` 开头。旧配置缺少整组字段时使用默认关闭的组规则。
 - [src/monitor/](../src/monitor/) 负责后台线程、进程枚举、速率计算和采样交付。窗口来不及刷新时，后台仅保留一份完整快照和最近 10 分钟的性能记录。
 - [src/model/network.rs](../src/model/network.rs) 定义网络连接和状态。[src/monitor/network/win.rs](../src/monitor/network/win.rs) 读取 Windows 的 IPv4、IPv6 连接表和所属 PID。
@@ -86,6 +87,7 @@ git config --local push.followTags true
 - [src/model/daily.rs](../src/model/daily.rs) 定义每日汇总和排序规则。[src/monitor/daily.rs](../src/monitor/daily.rs) 负责采样间隔和切日，[bucket.rs](../src/monitor/daily/bucket.rs) 累计进程与同名程序的消耗，[store.rs](../src/monitor/daily/store.rs) 管理可选的本机日报。[src/ui/pages/daily_page.rs](../src/ui/pages/daily_page.rs) 管理双榜、搜索与详情。
 - [src/model/lifecycle.rs](../src/model/lifecycle.rs) 定义进程实例和时间记录。[src/monitor/lifecycle/](../src/monitor/lifecycle/) 负责快照核对、时间补查和父进程匹配。[src/ui/pages/lifecycle_page.rs](../src/ui/pages/lifecycle_page.rs) 管理追踪列表、搜索和详情导航。
 - [src/ui/pages/alerts_page.rs](../src/ui/pages/alerts_page.rs) 展示最高占用和计时状态，[alerts_page/](../src/ui/pages/alerts_page/) 管理提醒记录、应用内提示及设置弹窗。
+- [提醒详情](../src/ui/pages/alerts_page/details.rs) 按提醒 ID 更新，使用原始进程实例与采样时刻进入曲线。[复制报告](../src/ui/pages/alerts_page/details/report.rs) 直接读取两份提醒快照，不依赖实时列表、当前规则或曲线缓存。
 - [src/ui/pages/network_page/](../src/ui/pages/network_page/) 负责将连接关联到同一轮采样的进程，处理查询、筛选、排序、连接列表与详情面板。
 - [src/ui/pages/system_page.rs](../src/ui/pages/system_page.rs) 管理配置刷新、设备摘要和运行时间，[details.rs](../src/ui/pages/system_page/details.rs) 绘制硬件和操作系统详情。
 - [src/ui/live.rs](../src/ui/live.rs) 管理刷新状态、最近 10 分钟的资源采样和按时间查找采样点。

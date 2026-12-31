@@ -1,3 +1,4 @@
+mod details;
 mod editor;
 mod records;
 mod toast;
@@ -6,6 +7,7 @@ use super::{Page, ReplayRequest};
 use crate::{
     model::alerts::{Alert, Leader, Limits, Metric, Report, Rules, Scope, Status},
     ui::{
+        LiveView,
         components::{Resource, header_button, icon, page_title, panel, row, segment, status_chip},
         theme::{Theme, strong},
     },
@@ -22,6 +24,7 @@ pub struct AlertsPage {
     seen: u64,
     toast: Option<toast::Toast>,
     editor: Option<Editor>,
+    details: Option<details::Details>,
     replay: Option<ReplayRequest>,
     filter: records::Filter,
     scope: Scope,
@@ -32,6 +35,9 @@ pub struct AlertsPage {
 
 impl AlertsPage {
     pub fn update(&mut self, report: Report) {
+        if let Some(details) = &mut self.details {
+            details.update(&report);
+        }
         if !report.rules.group.enabled() {
             self.scope = Scope::Single;
         } else if !report.rules.single.enabled() {
@@ -50,8 +56,8 @@ impl AlertsPage {
         self.report.last_id.saturating_sub(self.seen)
     }
 
-    pub fn editing(&self) -> bool {
-        self.editor.is_some()
+    pub fn modal_open(&self) -> bool {
+        self.editor.is_some() || self.details.is_some()
     }
 
     pub fn take_replay(&mut self) -> Option<ReplayRequest> {
@@ -73,7 +79,7 @@ impl AlertsPage {
         &mut self,
         ui: &mut Ui,
         t: Theme,
-        paused: bool,
+        live: &LiveView,
         unobscured: bool,
     ) -> Option<(Metric, Instant)> {
         let wide = ui.available_width() >= 738.0;
@@ -109,11 +115,11 @@ impl AlertsPage {
             self.card(ui, t, area, metric, small);
         }
         ui.add_space(gap);
-        let review = self.records(ui, t, paused);
+        let review = self.records(ui, t, live.paused);
         // 查看已结束的提醒或向下翻阅时，用浮层提示新消息，不代替用户切换筛选。
         if self.unread() > 0
             && unobscured
-            && !self.editing()
+            && !self.modal_open()
             && !self.scrolled
             && ui.input(|i| i.focused)
             && self
@@ -125,6 +131,14 @@ impl AlertsPage {
         {
             self.seen = self.report.last_id;
             self.toast = None;
+        }
+        // 从快照进入只读曲线后，Esc 先返回原快照，再回到原筛选。
+        if unobscured && let Some(details) = &mut self.details {
+            let end = self.report.at.unwrap_or_else(Instant::now);
+            if details.show(ui.ctx(), t, end, live, &mut self.replay) {
+                self.details = None;
+                ui.ctx().request_repaint();
+            }
         }
         review
     }

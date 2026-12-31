@@ -456,7 +456,7 @@ pub(super) fn format_cpu(cpu: Option<f32>) -> String {
     }
 }
 
-fn format_rate(rate: Option<f32>) -> String {
+pub(super) fn format_rate(rate: Option<f32>) -> String {
     match rate {
         Some(n) if n >= 1e9 => format!("{:.1} GB/s", n / 1e9),
         Some(n) if n >= 1e6 => format!("{:.1} MB/s", n / 1e6),

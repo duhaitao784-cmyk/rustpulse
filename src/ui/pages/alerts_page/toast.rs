@@ -114,7 +114,7 @@ impl AlertsPage {
                 );
                 let info = format!(
                     "触发时 {}   ·   阈值 {}   ·   持续 {}",
-                    event.metric.display(event.value),
+                    event.metric.display(event.trigger.value),
                     event.metric.threshold(event.limit),
                     duration_label(event.duration)
                 );
@@ -128,7 +128,7 @@ impl AlertsPage {
                 p.text(
                     rect.left_bottom() + vec2(18.0, -23.0),
                     Align2::LEFT_CENTER,
-                    &event.time,
+                    event.trigger.time(),
                     FontId::proportional(13.0),
                     t.muted,
                 );

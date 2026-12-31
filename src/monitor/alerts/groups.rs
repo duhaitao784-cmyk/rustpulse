@@ -15,22 +15,26 @@ pub(super) fn targets<'a>(
         .map(|g| {
             let usage = g.usage;
             // 不完整的合计可能使阈值判断失真。仅中断缺测指标，另一个指标仍可触发。
-            let values = Metric::ALL.map(|metric| {
-                if usage.known[metric as usize] != usage.members {
-                    return None;
-                }
-                match metric {
-                    Metric::Cpu => usage.readings.cpu_percent.map(f64::from),
-                    Metric::Memory => usage.readings.memory_bytes.map(|n| n as f64 / 1_048_576.0),
-                }
-            });
+            let mut readings = usage.readings;
+            if usage.known[0] != usage.members {
+                readings.cpu_percent = None;
+            }
+            if usage.known[1] != usage.members {
+                readings.memory_bytes = None;
+            }
+            if usage.known[2] != usage.members {
+                readings.read_bytes_sec = None;
+            }
+            if usage.known[3] != usage.members {
+                readings.write_bytes_sec = None;
+            }
             (
                 g.start,
                 Target {
                     key: g.key,
                     name: g.name,
                     members: usage.members,
-                    values,
+                    readings,
                     covered: [false; 2],
                 },
             )
@@ -43,7 +47,7 @@ pub(super) fn targets<'a>(
             continue;
         };
         let index = metric as usize;
-        let above = |group: &Target<'_>| group.values[index].is_some_and(|v| v >= limit);
+        let above = |group: &Target<'_>| metric.reading(group.readings).is_some_and(|v| v >= limit);
         let prior = |group: &Target<'_>| previous.get(&(group.key, Scope::Group, metric));
 
         // 已提醒且仍超标的组优先，沿深度优先序标记其后代。

@@ -175,7 +175,7 @@ impl eframe::App for RustPulse {
         if !self.show_about
             && self.replay.is_none()
             && !self.processes.blocks_shortcuts()
-            && !self.alerts.editing()
+            && !self.alerts.modal_open()
             && !self.lifecycle.details_open()
             && !self.daily.modal_open()
         {
@@ -239,9 +239,7 @@ impl eframe::App for RustPulse {
                 }
             }
             Page::Alerts => {
-                if let Some((metric, at)) =
-                    self.alerts.show(ui, theme, self.live.paused, unobscured)
-                {
+                if let Some((metric, at)) = self.alerts.show(ui, theme, &self.live, unobscured) {
                     self.review_alert(metric, at);
                 }
             }
@@ -309,7 +307,7 @@ impl eframe::App for RustPulse {
         }
         if !self.show_about
             && self.replay.is_none()
-            && !self.alerts.editing()
+            && !self.alerts.modal_open()
             && !self.lifecycle.details_open()
             && !self.daily.modal_open()
             && !self.processes.blocks_shortcuts()

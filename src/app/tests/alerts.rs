@@ -1,9 +1,12 @@
 use super::*;
 use crate::model::{
-    alerts::{Alert, Limits, Metric, Report, Rules, Scope, Status},
+    alerts::{Alert, AlertSnapshot, Limits, Metric, Report, Rules, Scope, Status},
     history::{Rankings, WINDOW},
     process_history::Frame,
 };
+use std::sync::Arc;
+
+mod snapshots;
 
 fn memory_event(w: &mut Window) -> Alert {
     let mut data = sample();
@@ -14,19 +17,35 @@ fn memory_event(w: &mut Window) -> Alert {
     data.sample.rankings = Rankings::capture(&data.processes);
     data.sample.process_history = Frame::capture(&data.processes);
     let process = &data.processes[0];
+    let wall_at = "2026-12-31T09:25:41+08:00"
+        .parse::<chrono::DateTime<chrono::FixedOffset>>()
+        .unwrap();
+    let trigger = Arc::new(AlertSnapshot {
+        at: data.sample.at,
+        wall_at,
+        value: 3072.0,
+        readings: data.sample.process_history.get(process.key).unwrap(),
+        members: 1,
+        top: Vec::new(),
+    });
+    let mut peak = (*trigger).clone();
+    peak.at -= Duration::from_secs(5);
+    peak.wall_at -= Duration::from_secs(5);
+    peak.value = 3584.0;
+    peak.readings.memory_bytes = Some(3584 << 20);
     let event = Alert {
         id: 1,
         scope: Scope::Single,
-        members: 1,
         key: process.key,
         name: process.name.as_str().into(),
         metric: Metric::Memory,
         limit: 2048.0,
-        value: 3072.0,
-        peak: 3584.0,
+        seconds: 15,
+        start: wall_at - Duration::from_secs(15),
+        trigger,
+        peak: Arc::new(peak),
+        last_high: wall_at,
         duration: Duration::from_secs(15),
-        triggered: data.sample.at,
-        time: data.sample.local_time.clone(),
         status: Status::Active,
         notification: Default::default(),
     };
@@ -38,8 +57,8 @@ fn report(w: &mut Window, event: &Alert, elapsed: Duration) {
     w.app.alerts.update(Report {
         events: vec![event.clone()],
         last_id: event.id,
-        at: Some(event.triggered + elapsed),
-        time: Some(event.time.clone()),
+        at: Some(event.trigger.at + elapsed),
+        time: Some(event.trigger.time()),
         ..Default::default()
     });
     w.draw(vec![]);
@@ -117,11 +136,11 @@ fn group_alert_opens_the_marked_group_then_the_exited_member_with_the_filter_int
         let mut w = Window::open(size);
         let mut event = memory_event(&mut w);
         event.scope = Scope::Group;
-        event.members = 2;
-        event.value = 3584.0;
+        Arc::make_mut(&mut event.trigger).members = 2;
+        Arc::make_mut(&mut event.trigger).value = 3584.0;
         event.status = Status::GroupEnded;
         let mut later = sample();
-        later.sample.at = event.triggered + Duration::from_secs(1);
+        later.sample.at = event.trigger.at + Duration::from_secs(1);
         later.processes.truncate(1);
         later.sample.process_history = Frame::capture(&later.processes);
         w.app.update_data(Ok(later));
@@ -154,7 +173,10 @@ fn group_alert_opens_the_marked_group_then_the_exited_member_with_the_filter_int
         let single = Alert {
             id: 2,
             scope: Scope::Single,
-            members: 1,
+            trigger: Arc::new(AlertSnapshot {
+                members: 1,
+                ..(*event.trigger).clone()
+            }),
             name: "another.exe".into(),
             ..event.clone()
         };
@@ -233,7 +255,7 @@ fn clicking_an_exited_alert_replays_only_the_original_process_and_returns_to_the
         let mut event = memory_event(&mut w);
         event.status = Status::Exited;
         let mut newer = sample();
-        newer.sample.at = event.triggered + Duration::from_secs(1);
+        newer.sample.at = event.trigger.at + Duration::from_secs(1);
         newer.processes[0].key.started = event.key.started.map(|at| at + Duration::from_nanos(100));
         newer.processes[0].memory_bytes = Some(9 << 30);
         newer.sample.process_history = Frame::capture(&newer.processes);
@@ -275,7 +297,7 @@ fn group_members_follow_the_frozen_alert_time_even_after_live_history_expires() 
     event.status = Status::Recovered;
     // 子进程 PID 被复用，整组峰值也移到后来的采样。打开排行仍须定位提醒时刻。
     let mut next = sample();
-    next.sample.at = event.triggered + Duration::from_secs(30);
+    next.sample.at = event.trigger.at + Duration::from_secs(30);
     next.sample.local_time = "09:26:11".into();
     next.processes[1].parent_pid = Some(event.key.pid);
     next.processes[1].key.started = event.key.started.map(|at| at + Duration::from_nanos(100));
@@ -290,7 +312,7 @@ fn group_members_follow_the_frozen_alert_time_even_after_live_history_expires() 
     w.draw(vec![]);
 
     let mut later = sample();
-    later.sample.at = event.triggered + WINDOW + Duration::from_secs(31);
+    later.sample.at = event.trigger.at + WINDOW + Duration::from_secs(31);
     w.app.update_data(Ok(later));
     assert_eq!(w.app.live.history.len(), 1);
     w.click("进程组");
@@ -329,7 +351,7 @@ fn an_expired_trigger_can_still_open_the_process_samples_that_remain() {
     let event = memory_event(&mut w);
     let elapsed = WINDOW + Duration::from_secs(1);
     let mut newer = sample();
-    newer.sample.at = event.triggered + elapsed;
+    newer.sample.at = event.trigger.at + elapsed;
     newer.sample.local_time = "09:35:42".into();
     newer.processes[0].memory_bytes = Some(4 << 30);
     newer.sample.process_history = Frame::capture(&newer.processes);
@@ -375,7 +397,7 @@ fn session_settings_apply_only_after_confirmation_and_cancel_preserves_them() {
         assert!(w.visible("暂无持续高占用提醒").is_some());
         w.click("提醒设置");
         w.draw(vec![]);
-        assert!(w.app.alerts.editing());
+        assert!(w.app.alerts.modal_open());
         w.key(Key::Num1, Modifiers::CTRL);
         assert_eq!(w.app.page, Page::Alerts);
         w.click("CPU 占用");
@@ -384,7 +406,7 @@ fn session_settings_apply_only_after_confirmation_and_cancel_preserves_them() {
         w.click("后台通知");
         assert_eq!(w.app.alerts.report.rules, Rules::default());
         w.click("仅本次应用");
-        assert!(!w.app.alerts.editing());
+        assert!(!w.app.alerts.modal_open());
         let expected = Rules {
             single: Limits {
                 cpu_enabled: false,
@@ -472,10 +494,10 @@ fn invalid_input_cannot_apply_a_partial_rule_and_escape_discards_the_draft() {
     w.draw(vec![]);
     assert!(w.visible("CPU 阈值请输入 1 至 100 的整数。").is_some());
     w.click("仅本次应用");
-    assert!(w.app.alerts.editing());
+    assert!(w.app.alerts.modal_open());
     assert_eq!(w.app.alerts.report.rules, Rules::default());
     w.key(Key::Escape, Modifiers::NONE);
-    assert!(!w.app.alerts.editing());
+    assert!(!w.app.alerts.modal_open());
     assert_eq!(w.app.alerts.report.rules, Rules::default());
 }
 

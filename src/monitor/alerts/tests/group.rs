@@ -53,18 +53,21 @@ fn real_child_group_alert_matches_the_exact_working_sets_in_replay() {
         panic!("应只触发一条组提醒")
     };
     assert_eq!(
-        (event.key, event.members, event.status),
+        (event.key, event.trigger.members, event.status),
         (parent, 2, Status::GroupEnded)
     );
     let sample = trigger.unwrap().sample;
-    assert_eq!(event.triggered, sample.at);
+    assert_eq!(event.trigger.at, sample.at);
     let rows = sample.process_history.members(event.key);
     assert!(rows.iter().any(|row| row.key == key));
+    let saved = event.trigger.top.iter().find(|row| row.key == key).unwrap();
+    assert_eq!(saved.readings, sample.process_history.get(key).unwrap());
+    assert_eq!(event.trigger.top.len(), 2);
     let bytes: u64 = rows
         .iter()
         .map(|row| row.readings.memory_bytes.unwrap())
         .sum();
-    assert_eq!(event.value, bytes as f64 / 1_048_576.0);
+    assert_eq!(event.trigger.value, bytes as f64 / 1_048_576.0);
 }
 
 #[test]
@@ -103,17 +106,17 @@ fn membership_changes_keep_timers_and_original_trigger_counts() {
     assert_eq!(
         (
             previous.status,
-            previous.value,
-            previous.peak,
-            previous.members
+            previous.trigger.value,
+            previous.peak.value,
+            previous.trigger.members
         ),
         (Status::Recovered, 50.0, 75.0, 3)
     );
     assert_eq!(
         (
-            memory.value,
-            memory.peak,
-            memory.members,
+            memory.trigger.value,
+            memory.peak.value,
+            memory.trigger.members,
             memory.duration.as_secs()
         ),
         (4196.0, 4196.0, 4, 8)
@@ -267,7 +270,10 @@ fn active_parent_stays_the_only_alert_until_it_recovers_or_the_stream_breaks() {
     assert_eq!(report.events.len(), 1);
     assert!(report.group_leaders.iter().all(Option::is_none));
     let event = &report.events[0];
-    assert_eq!((event.key.pid, event.members, event.peak), (1, 2, 85.0));
+    assert_eq!(
+        (event.key.pid, event.trigger.members, event.peak.value),
+        (1, 2, 85.0)
+    );
     assert_eq!(event.status, Status::Interrupted);
     assert!(event.notification.get().is_none());
 }

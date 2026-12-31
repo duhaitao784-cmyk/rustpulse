@@ -1,4 +1,6 @@
-use super::{Alert, AlertsPage, Metric, Scope, Status, Theme, duration_label, style};
+use super::{
+    Alert, AlertsPage, Metric, Scope, Status, Theme, details::Details, duration_label, style,
+};
 use crate::{
     model::{alerts::NotificationResult, history::WINDOW},
     ui::{
@@ -21,6 +23,7 @@ pub(super) enum Filter {
 }
 
 enum Review {
+    Snapshot,
     Process,
     System,
 }
@@ -178,13 +181,11 @@ impl AlertsPage {
         let footer = if entries.is_empty() {
             "保留本次运行中最近 100 条已结束的提醒"
         } else if paused {
-            "点击记录看进程，点击「回溯」看整机。两者都会恢复刷新"
-        } else if has_groups {
-            "点击记录查看对应的单进程或整组曲线，点击「回溯」查看整机"
+            "查看快照保持暂停，打开进程或整机曲线会恢复刷新"
         } else if narrow {
-            "点击记录查看进程曲线，点击「回溯」查看整机曲线"
+            "点击记录看进程曲线，「快照」看峰值，「回溯」看整机"
         } else {
-            "点击记录查看进程曲线，点击「回溯」查看触发时的整机曲线。保留最近 100 条已结束的提醒。"
+            "点击记录查看进程或整组曲线，「快照」保留触发和峰值读数，「回溯」查看触发时的整机曲线"
         };
         icon(
             p,
@@ -270,7 +271,7 @@ impl AlertsPage {
                 (right - 304.0, "峰值"),
                 (right - 206.0, "持续时间"),
                 (right - 120.0, "状态"),
-                (right - 46.0, "整机回溯"),
+                (right - 46.0, "查看"),
             ] {
                 p.text(
                     pos2(x, head.center().y),
@@ -303,18 +304,16 @@ impl AlertsPage {
                 for i in range {
                     let event = entries[i];
                     let rect = row(ui, height);
-                    let available = end.saturating_duration_since(event.triggered) <= WINDOW;
+                    let available = end.saturating_duration_since(event.trigger.at) <= WINDOW;
                     match draw_event(ui, t, rect, event, narrow, available) {
-                        Some(Review::Process) => {
-                            self.replay = Some(ReplayRequest {
-                                key: event.key,
-                                scope: event.scope,
-                                name: event.name.to_string(),
-                                metric: event.metric,
-                                at: Some(event.triggered),
-                            });
+                        Some(Review::Snapshot) => {
+                            self.details = Some(Details::new(event));
+                            ui.ctx().request_repaint();
                         }
-                        Some(Review::System) => open = Some((event.metric, event.triggered)),
+                        Some(Review::Process) => {
+                            self.replay = Some(ReplayRequest::from_alert(event, event.trigger.at));
+                        }
+                        Some(Review::System) => open = Some((event.metric, event.trigger.at)),
                         None => {}
                     }
                 }
@@ -349,8 +348,8 @@ fn draw_event(
     let y = rect.center().y;
     let (state, fg) = status(t, event.status);
     let metric = event.metric;
-    let value = metric.display(event.value);
-    let peak = metric.display(event.peak);
+    let value = metric.display(event.trigger.value);
+    let peak = metric.display(event.peak.value);
     let threshold = metric.threshold(event.limit);
     let duration = duration_label(event.duration);
     let record = action(
@@ -373,7 +372,7 @@ fn draw_event(
         "{}  ·  {}  ·  {}\n{} 触发值 {}    阈值 {}\n峰值 {}    持续 {}    {}{delivery}\n点击查看{}最近 10 分钟内的性能历史",
         event.name,
         event.identity(),
-        event.time,
+        event.trigger.time(),
         metric.label(),
         value,
         threshold,
@@ -391,7 +390,7 @@ fn draw_event(
     let start = l + 43.0;
     if event.scope == Scope::Group {
         let badge = p.layout_no_wrap(
-            format!("进程组 · {} 个", event.members),
+            format!("进程组 · {} 个", event.trigger.members),
             strong(11.5),
             t.blue,
         );
@@ -407,7 +406,7 @@ fn draw_event(
     let name = p.layout_job(name);
     p.galley(pos2(start, at.y - 11.0 - name.size().y / 2.0), name, t.fg);
     let pid = if narrow {
-        format!("PID {}   ·   {}", event.key.pid, event.time)
+        format!("PID {}   ·   {}", event.key.pid, event.trigger.time())
     } else {
         format!("PID {}", event.key.pid)
     };
@@ -433,14 +432,14 @@ fn draw_event(
             color,
         );
         p.text(
-            pos2(l + 165.0, bottom),
+            pos2(l + 128.0, bottom),
             Align2::LEFT_CENTER,
             format!("阈值 {threshold}"),
             FontId::proportional(12.0),
             t.muted,
         );
         p.text(
-            pos2(r - 18.0, bottom),
+            pos2(r - 87.0, bottom),
             Align2::RIGHT_CENTER,
             duration,
             strong(12.0),
@@ -450,7 +449,7 @@ fn draw_event(
         p.text(
             pos2(r - 598.0, y),
             Align2::CENTER_CENTER,
-            &event.time,
+            event.trigger.time(),
             FontId::proportional(14.0),
             t.secondary,
         );
@@ -491,14 +490,38 @@ fn draw_event(
             t.secondary,
         );
     }
-    let button = Rect::from_center_size(pos2(r - 46.0, at.y), vec2(60.0, 29.0));
+    let offset = if narrow { 20.0 } else { 15.0 };
+    let snapshot = Rect::from_center_size(pos2(r - 46.0, y - offset), vec2(62.0, 28.0));
+    let click = action(ui, snapshot, ("alert-snapshot", event.id))
+        .on_hover_text("查看触发和峰值快照，复制完整的提醒报告");
+    if click.hovered() || click.has_focus() {
+        p.rect_filled(snapshot, 6, t.blue.gamma_multiply(0.12));
+    }
+    icon(
+        p,
+        snapshot.center() - vec2(15.0, 0.0),
+        icons::CAMERA,
+        16.0,
+        t.blue,
+    );
+    p.text(
+        snapshot.center() + vec2(9.0, 0.0),
+        Align2::CENTER_CENTER,
+        "快照",
+        strong(13.0),
+        t.blue,
+    );
+    if click.clicked() {
+        return Some(Review::Snapshot);
+    }
+    let button = snapshot.translate(vec2(0.0, 2.0 * offset));
     if !available {
         ui.interact(
             button,
             ui.make_persistent_id(("alert-history", event.id)),
             egui::Sense::hover(),
         )
-        .on_hover_text("触发时刻已超出 10 分钟。点击记录仍可查看保留的采样。");
+        .on_hover_text("整机曲线已过期。点击「快照」仍可查看触发和峰值读数。");
         p.text(
             button.center(),
             Align2::CENTER_CENTER,

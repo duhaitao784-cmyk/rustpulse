@@ -1,11 +1,13 @@
 //! 每次采集立即检测，独立于界面刷新。只跟踪当前超标的进程与指标组合。
 use super::Reading;
 use crate::model::{
-    MAX_SAMPLE_GAP, Process, ProcessKey, Sample, Snapshot,
-    alerts::{Alert, Leader, Metric, Notice, Report, Rules, Scope, Status},
+    MAX_SAMPLE_GAP, ProcessKey, Sample, Snapshot,
+    alerts::{Alert, AlertSnapshot, Leader, Metric, Notice, Report, Rules, Scope, Status},
+    process_history::Readings,
 };
 use std::{
     collections::{HashMap, VecDeque},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -21,13 +23,14 @@ struct Target<'a> {
     key: ProcessKey,
     name: &'a str,
     members: usize,
-    values: [Option<f64>; 2],
+    readings: Readings,
     covered: [bool; 2],
 }
 
 struct Streak {
     since: Instant,
-    peak: f64,
+    start: chrono::DateTime<chrono::FixedOffset>,
+    peak: Arc<AlertSnapshot>,
     alert: Option<Alert>,
 }
 
@@ -147,15 +150,20 @@ impl Detector {
                     key: p.key,
                     name: &p.name,
                     members: 1,
-                    values: Metric::ALL.map(|m| reading(p, m)),
+                    readings: Readings {
+                        cpu_percent: p.cpu_percent.filter(|n| (0.0..=100.0).contains(n)),
+                        memory_bytes: p.memory_bytes.filter(|&n| n > 0),
+                        read_bytes_sec: p.read_bytes_sec.filter(|n| n.is_finite() && *n >= 0.0),
+                        write_bytes_sec: p.write_bytes_sec.filter(|n| n.is_finite() && *n >= 0.0),
+                    },
                     covered: [false; 2],
                 });
-            self.leaders = self.scan(sample, Scope::Single, singles, &mut previous, &mut notice);
+            self.leaders = self.scan(snapshot, Scope::Single, singles, &mut previous, &mut notice);
         }
         if self.rules.group.enabled() {
             let groups = groups::targets(sample, self.rules.group, &previous);
             self.group_leaders =
-                self.scan(sample, Scope::Group, groups, &mut previous, &mut notice);
+                self.scan(snapshot, Scope::Group, groups, &mut previous, &mut notice);
         }
         // 仅剩未匹配的实例。组根还在但失去最后一个子进程时，单进程规则照常运行。
         for ((key, scope, _), mut streak) in previous {
@@ -175,14 +183,17 @@ impl Detector {
 
     fn scan<'a>(
         &mut self,
-        sample: &Sample,
+        snapshot: &Snapshot,
         scope: Scope,
         targets: impl Iterator<Item = Target<'a>>,
         previous: &mut HashMap<Track, Streak>,
         notice: &mut Option<Notice>,
     ) -> [Option<Leader>; 2] {
         let limits = self.rules.limits(scope);
-        let at = sample.at;
+        let at = snapshot.sample.at;
+        let wall_at = snapshot.wall_at;
+        // 只在产生快照时计算本轮该指标的组内排行，每轮每个指标至多一次。
+        let mut rankings = [None, None];
         let mut leaders: [Option<(Target, f64)>; 2] = [None, None];
         for target in targets {
             for metric in Metric::ALL {
@@ -192,7 +203,7 @@ impl Detector {
                 let index = metric as usize;
                 let key = (target.key, scope, metric);
                 let prior = previous.remove(&key);
-                let Some(value) = target.values[index] else {
+                let Some(value) = metric.reading(target.readings) else {
                     if let Some(mut streak) = prior {
                         finish(&mut self.finished, &mut streak, Status::Interrupted);
                     }
@@ -215,16 +226,43 @@ impl Detector {
                     }
                     continue;
                 }
-                let mut streak = prior.unwrap_or(Streak {
+                let mut capture = || {
+                    let top = match scope {
+                        Scope::Single => Vec::new(),
+                        Scope::Group => rankings[index]
+                            .get_or_insert_with(|| {
+                                snapshot
+                                    .sample
+                                    .process_history
+                                    .top_members_by_group(|r| metric.reading(r))
+                            })
+                            .remove(&target.key)
+                            .unwrap_or_default(),
+                    };
+                    Arc::new(AlertSnapshot {
+                        at,
+                        wall_at,
+                        value,
+                        readings: target.readings,
+                        members: target.members,
+                        top,
+                    })
+                };
+                // 从第一帧超限开始留峰值，即使峰值出现在达到持续时间之前。
+                let mut streak = prior.unwrap_or_else(|| Streak {
                     since: at,
-                    peak: value,
+                    start: wall_at,
+                    peak: capture(),
                     alert: None,
                 });
-                streak.peak = streak.peak.max(value);
+                if value > streak.peak.value {
+                    streak.peak = capture();
+                }
                 let duration = at.duration_since(streak.since);
                 if let Some(alert) = &mut streak.alert {
                     alert.duration = duration;
-                    alert.peak = streak.peak;
+                    alert.last_high = wall_at;
+                    alert.peak = streak.peak.clone();
                 } else if duration >= Duration::from_secs(limits.seconds.into()) {
                     self.last_id += 1;
                     let event = Alert {
@@ -232,13 +270,17 @@ impl Detector {
                         key: target.key,
                         name: target.name.into(),
                         scope,
-                        members: target.members,
                         metric,
                         limit,
-                        time: sample.local_time.clone(),
-                        triggered: at,
-                        value,
-                        peak: streak.peak,
+                        seconds: limits.seconds,
+                        start: streak.start,
+                        trigger: if streak.peak.at == at {
+                            streak.peak.clone()
+                        } else {
+                            capture()
+                        },
+                        peak: streak.peak.clone(),
+                        last_high: wall_at,
                         duration,
                         status: Status::Active,
                         notification: notice
@@ -277,19 +319,6 @@ impl Detector {
                 duration,
             })
         })
-    }
-}
-
-fn reading(p: &Process, metric: Metric) -> Option<f64> {
-    match metric {
-        Metric::Cpu => p
-            .cpu_percent
-            .filter(|n| (0.0..=100.0).contains(n))
-            .map(f64::from),
-        Metric::Memory => p
-            .memory_bytes
-            .filter(|&n| n > 0)
-            .map(|n| n as f64 / 1_048_576.0),
     }
 }
 

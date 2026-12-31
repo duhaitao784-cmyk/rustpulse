@@ -1,6 +1,10 @@
 //! 规则和事件只保存检测所需的读数，不依赖进程列表的排序和筛选。
-use super::ProcessKey;
 pub use super::process_group::Scope;
+use super::{
+    ProcessKey,
+    process_history::{Member, Readings},
+};
+use chrono::{DateTime, FixedOffset};
 use std::{
     ops::RangeInclusive,
     sync::{Arc, OnceLock},
@@ -94,6 +98,13 @@ impl Metric {
         }
     }
 
+    pub fn reading(self, data: Readings) -> Option<f64> {
+        match self {
+            Self::Cpu => data.cpu_percent.map(f64::from),
+            Self::Memory => data.memory_bytes.map(|n| n as f64 / 1_048_576.0),
+        }
+    }
+
     /// CPU 采用整机百分比，内存采用 MiB。比较时不使用显示层的四舍五入值。
     pub fn limit(self, rules: Limits) -> Option<f64> {
         match self {
@@ -137,20 +148,37 @@ pub enum NotificationResult {
     Failed,
 }
 
+/// 只保存本次采样的读数和最多五个成员，不引用整帧或历史队列。
+#[derive(Debug, Clone)]
+pub struct AlertSnapshot {
+    pub at: Instant,
+    pub wall_at: DateTime<FixedOffset>,
+    pub value: f64,
+    pub readings: Readings,
+    pub members: usize,
+    pub top: Vec<Member>,
+}
+
+impl AlertSnapshot {
+    pub fn time(&self) -> String {
+        self.wall_at.format("%T").to_string()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Alert {
     pub id: u64,
     pub key: ProcessKey,
     pub name: Arc<str>,
     pub scope: Scope,
-    /// 触发时的进程数。后续成员变化只更新峰值和持续时间。
-    pub members: usize,
     pub metric: Metric,
     pub limit: f64,
-    pub triggered: Instant,
-    pub time: String,
-    pub value: f64,
-    pub peak: f64,
+    pub seconds: u16,
+    pub start: DateTime<FixedOffset>,
+    pub trigger: Arc<AlertSnapshot>,
+    pub peak: Arc<AlertSnapshot>,
+    /// 结束时取最后一次确认超限的采样，不把断采、休眠或等待下一轮的间隔算入。
+    pub last_high: DateTime<FixedOffset>,
     pub duration: Duration,
     pub status: Status,
     // 同批提醒及其界面快照共享一份异步结果，避免通知线程持有检测器的锁。
@@ -170,7 +198,10 @@ impl Alert {
     pub fn identity(&self) -> String {
         match self.scope {
             Scope::Single => format!("PID {}", self.key.pid),
-            Scope::Group => format!("PID {}  ·  触发时 {} 个进程", self.key.pid, self.members),
+            Scope::Group => format!(
+                "PID {}  ·  触发时 {} 个进程",
+                self.key.pid, self.trigger.members
+            ),
         }
     }
 }
