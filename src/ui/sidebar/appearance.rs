@@ -6,6 +6,28 @@ use egui::{
     Align2, FontId, Frame, Key, Modifiers, Popup, Rect, Response, ThemePreference, Ui, pos2, vec2,
 };
 use egui_phosphor::regular as icons;
+use std::time::{Duration, Instant};
+
+pub(crate) fn warning(ctx: &egui::Context, t: Theme, message: &str, since: Instant) -> bool {
+    let Some(remaining) = Duration::from_secs(5).checked_sub(since.elapsed()) else {
+        return false;
+    };
+    ctx.request_repaint_after(remaining);
+    egui::Area::new(egui::Id::unique("appearance-warning"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .anchor(Align2::LEFT_BOTTOM, vec2(16.0, -48.0))
+        .show(ctx, |ui| {
+            Frame::popup(ui.style())
+                .inner_margin(12)
+                .fill(t.panel)
+                .stroke(t.border())
+                .show(ui, |ui| {
+                    ui.colored_label(t.amber, message);
+                });
+        });
+    true
+}
 
 const MODES: [ThemePreference; 3] = [
     ThemePreference::Light,
@@ -21,7 +43,7 @@ fn description(mode: ThemePreference) -> (&'static str, &'static str) {
     }
 }
 
-pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, compact: bool) {
+pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, compact: bool) -> Option<ThemePreference> {
     let current = ui.ctx().options(|o| o.theme_preference);
     let mut selected = current;
     if compact {
@@ -29,12 +51,8 @@ pub(super) fn show(ui: &Ui, t: Theme, rect: Rect, compact: bool) {
     } else {
         segments(ui, t, rect, &mut selected);
     }
-    if selected != current {
-        ui.ctx().set_theme(selected);
-        // 让本帧已绘制的侧栏也使用新的主题和选中状态。
-        ui.ctx().request_discard("切换外观");
-        ui.ctx().request_repaint();
-    }
+    // 即使两种选择当前都显示深色，也需要保存新的模式。
+    (selected != current).then_some(selected)
 }
 
 fn segments(ui: &Ui, t: Theme, rect: Rect, selected: &mut ThemePreference) {

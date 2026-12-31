@@ -84,6 +84,7 @@ git config --local push.followTags true
 - [src/ui/pages/performance_page/](../src/ui/pages/performance_page/) 绘制逻辑处理器网格、内存详情和双向速率曲线，共用时间轴与悬停读数。
 - [src/ui/pages/performance_page/review.rs](../src/ui/pages/performance_page/review.rs) 管理历史时刻与实时视图切换。[timeline.rs](../src/ui/pages/performance_page/review/timeline.rs) 处理曲线选点与峰值定位，[ranking.rs](../src/ui/pages/performance_page/review/ranking.rs) 绘制两张进程排行。
 - [src/ui/](../src/ui/) 负责侧栏、主题、状态栏及关于弹窗。
+- [src/settings/appearance.rs](../src/settings/appearance.rs) 读写 `data\appearance.ini`。启动时在首帧绘制前恢复 `ThemePreference`，切换外观时保存 `light`、`dark` 或 `system`。系统配色变化和窗口退出不会回写文件。
 - [src/ui/pages/](../src/ui/pages/) 分别管理七个页面，[src/ui/components/](../src/ui/components/) 提供搜索框、概览、图表和弹窗等共用组件。
 - [src/model/daily.rs](../src/model/daily.rs) 定义每日汇总和排序规则。[src/monitor/daily.rs](../src/monitor/daily.rs) 负责采样间隔和切日，[bucket.rs](../src/monitor/daily/bucket.rs) 累计进程与同名程序的消耗，[store.rs](../src/monitor/daily/store.rs) 管理可选的本机日报。[src/ui/pages/daily_page.rs](../src/ui/pages/daily_page.rs) 管理双榜、搜索与详情。
 - [src/model/lifecycle.rs](../src/model/lifecycle.rs) 定义进程实例和时间记录。[src/monitor/lifecycle/](../src/monitor/lifecycle/) 负责快照核对、时间补查和父进程匹配。[src/ui/pages/lifecycle_page.rs](../src/ui/pages/lifecycle_page.rs) 管理追踪列表、搜索和详情导航。

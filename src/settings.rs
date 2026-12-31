@@ -1,4 +1,6 @@
-//! 只在明确选择「保存并应用」时写入提醒规则。日报有独立的本机保存开关。
+//! 外观在切换时保存。提醒规则只在「保存并应用」时写入，日报有独立的保存开关。
+pub(crate) mod appearance;
+
 use crate::model::alerts::{Limits, Rules};
 use std::{
     fs,

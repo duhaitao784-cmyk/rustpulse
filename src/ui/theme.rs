@@ -70,9 +70,9 @@ impl Theme {
     }
 }
 
-pub fn install(ctx: &Context) {
+pub fn install(ctx: &Context, preference: egui::ThemePreference) {
     ctx.options_mut(|options| {
-        options.theme_preference = egui::ThemePreference::Light;
+        options.theme_preference = preference;
         options.fallback_theme = egui::Theme::Light;
     });
     install_fonts(ctx);

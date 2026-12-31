@@ -1,4 +1,5 @@
 use crate::monitor::{Monitor, Reading, lifecycle::Lifecycle};
+use crate::settings::appearance;
 use crate::ui::{
     self,
     pages::{
@@ -7,6 +8,7 @@ use crate::ui::{
     },
     theme::Theme,
 };
+use std::{path::PathBuf, time::Instant};
 
 #[cfg(test)]
 mod tests;
@@ -16,6 +18,8 @@ pub struct RustPulse {
     tracker: Option<Lifecycle>,
     live: ui::LiveView,
     page: Page,
+    data_dir: Option<PathBuf>,
+    appearance_warning: Option<(&'static str, Instant)>,
     #[cfg(windows)]
     title_bar_theme: Option<egui::Theme>,
     collapsed: bool,
@@ -34,7 +38,7 @@ pub struct RustPulse {
 
 impl RustPulse {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut app = Self::init(&cc.egui_ctx);
+        let mut app = Self::init(&cc.egui_ctx, crate::settings::directory().ok());
         match Lifecycle::start() {
             Ok(tracker) => app.tracker = Some(tracker),
             Err(_) => app.lifecycle.report.error = Some("无法启动进程追踪，请重启 RustPulse"),
@@ -54,13 +58,21 @@ impl RustPulse {
         app
     }
 
-    fn init(ctx: &egui::Context) -> Self {
-        ui::theme::install(ctx);
+    fn init(ctx: &egui::Context, data_dir: Option<PathBuf>) -> Self {
+        let preference = data_dir
+            .as_deref()
+            .map_or(Ok(egui::ThemePreference::Light), appearance::load);
+        let appearance_warning = preference
+            .is_err()
+            .then(|| ("无法读取外观设置，已使用浅色", Instant::now()));
+        ui::theme::install(ctx, preference.unwrap_or(egui::ThemePreference::Light));
         Self {
             monitor: None,
             tracker: None,
             live: ui::LiveView::default(),
             page: Page::default(),
+            data_dir,
+            appearance_warning,
             #[cfg(windows)]
             title_bar_theme: None,
             collapsed: false,
@@ -191,13 +203,30 @@ impl eframe::App for RustPulse {
             theme.apply_title_bar(window);
             self.title_bar_theme = Some(mode);
         }
-        self.show_about |= ui::sidebar::show(
+        let (about, preference) = ui::sidebar::show(
             ui,
             &mut self.page,
             &mut self.collapsed,
             theme,
             self.alerts.unread(),
         );
+        self.show_about |= about;
+        if let Some(selected) = preference {
+            ui.ctx().set_theme(selected);
+            // 本帧已绘制的侧栏也切换为新主题。保存失败不撤销当前窗口的选择。
+            ui.ctx().request_discard("切换外观");
+            ui.ctx().request_repaint();
+            self.appearance_warning = self
+                .data_dir
+                .as_deref()
+                .is_none_or(|dir| appearance::save(dir, selected).is_err())
+                .then(|| ("无法保存外观，请检查程序旁的 data 目录权限", Instant::now()));
+        }
+        if let Some((message, since)) = self.appearance_warning
+            && !ui::sidebar::appearance_warning(ui.ctx(), theme, message, since)
+        {
+            self.appearance_warning = None;
+        }
         if old.0 != Page::Alerts && self.page == Page::Alerts && self.alerts.unread() > 0 {
             self.alerts.reveal_latest();
         }

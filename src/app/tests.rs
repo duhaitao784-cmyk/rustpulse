@@ -79,12 +79,25 @@ struct Window {
     system_theme: Option<egui::Theme>,
     labels: Vec<(String, Rect)>,
     copied: Option<String>,
+    _temp_dir: Option<tempfile::TempDir>,
 }
 
 impl Window {
     fn open(size: Vec2) -> Self {
+        // 每个测试窗口独立保存设置，重启测试则显式复用同一目录。
+        let dir = tempfile::tempdir().unwrap();
+        let mut window = Self::with_appearance(size, None, dir.path());
+        window._temp_dir = Some(dir);
+        window
+    }
+
+    fn with_appearance(
+        size: Vec2,
+        system_theme: Option<egui::Theme>,
+        data_dir: &std::path::Path,
+    ) -> Self {
         let ctx = egui::Context::default();
-        let mut app = RustPulse::init(&ctx);
+        let mut app = RustPulse::init(&ctx, Some(data_dir.to_owned()));
         app.update_data(Ok(sample()));
         app.system = super::SystemPage::with_info(crate::model::system::SystemInfo {
             collected_at: "09:25:10".into(),
@@ -97,9 +110,10 @@ impl Window {
             app,
             frame: eframe::Frame::_new_kittest(),
             screen: Rect::from_min_size(Pos2::ZERO, size),
-            system_theme: None,
+            system_theme,
             labels: Vec::new(),
             copied: None,
+            _temp_dir: None,
         };
         window.draw(vec![]);
         window

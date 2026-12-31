@@ -1,4 +1,5 @@
 mod appearance;
+pub(crate) use appearance::warning as appearance_warning;
 
 use super::{
     VERSION,
@@ -14,16 +15,23 @@ pub fn can_toggle(width: f32) -> bool {
     width >= 860.0
 }
 
-pub fn show(ui: &mut Ui, page: &mut Page, collapsed: &mut bool, t: Theme, unread: u64) -> bool {
+pub fn show(
+    ui: &mut Ui,
+    page: &mut Page,
+    collapsed: &mut bool,
+    t: Theme,
+    unread: u64,
+) -> (bool, Option<egui::ThemePreference>) {
     let toggle = can_toggle(ui.available_width());
     let compact = !toggle || *collapsed;
     let footer = !compact && ui.available_height() >= 500.0;
     let width = if compact { 60.0 } else { 216.0 };
     // 小窗口先预留通栏底部空间，外观开关与运行状态共用一行。
-    let about = !footer
+    let mut preference = None;
+    let mut about = !footer
         && super::status_bar(ui, t, width, |ui, side| {
             let inset = if compact { 10.0 } else { 12.0 };
-            appearance::show(ui, t, side.shrink2(vec2(inset, 2.0)), compact);
+            preference = appearance::show(ui, t, side.shrink2(vec2(inset, 2.0)), compact);
         });
     let content = ui.available_size() - vec2(width, 0.0);
     let margin = super::content_margin(content);
@@ -44,17 +52,16 @@ pub fn show(ui: &mut Ui, page: &mut Page, collapsed: &mut bool, t: Theme, unread
                 area.bottom() - 38.0
             };
             navigation(ui, t, page, unread, compact, header_y, last);
-            if !footer {
-                return about;
+            if footer {
+                let switch = Rect::from_center_size(
+                    pos2(area.center().x, switch_y),
+                    vec2(area.width() - 24.0, 36.0),
+                );
+                preference = appearance::show(ui, t, switch, false);
+                about = identity(ui, t, area);
             }
-            let switch = Rect::from_center_size(
-                pos2(area.center().x, switch_y),
-                vec2(area.width() - 24.0, 36.0),
-            );
-            appearance::show(ui, t, switch, false);
-            identity(ui, t, area)
-        })
-        .inner
+        });
+    (about, preference)
 }
 
 fn header(ui: &Ui, t: Theme, toggle: bool, collapsed: &mut bool, top: f32) {

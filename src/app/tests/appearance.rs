@@ -1,5 +1,112 @@
 use super::*;
 use egui::{Theme, ThemePreference};
+use std::fs;
+
+#[test]
+fn restart_restores_the_preference_before_the_first_frame_in_both_layouts() {
+    for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("data");
+        let open = |system| Window::with_appearance(size, Some(system), &dir);
+        let mut first = open(Theme::Dark);
+        assert_eq!(first.ctx.theme(), Theme::Light);
+        assert!(!dir.exists());
+        first.click_theme("深色");
+        assert!(first.app.appearance_warning.is_none());
+        drop(first);
+
+        let mut fixed = open(Theme::Light);
+        assert_eq!(fixed.ctx.theme(), Theme::Dark);
+        assert_eq!(
+            fixed.ctx.global_style().visuals.panel_fill,
+            egui::Color32::BLACK
+        );
+        fixed.system_theme = Some(Theme::Dark);
+        fixed.draw(vec![]);
+        // 从深色切到跟随系统时实际配色相同，仍要保存新的选择。
+        fixed.click_theme("跟随系统");
+        assert_eq!(fixed.ctx.theme(), Theme::Dark);
+        drop(fixed);
+
+        let mut system = open(Theme::Light);
+        assert_eq!(
+            system.ctx.options(|o| o.theme_preference),
+            ThemePreference::System
+        );
+        assert_eq!(system.ctx.theme(), Theme::Light);
+        system.system_theme = Some(Theme::Dark);
+        system.draw(vec![]);
+        assert_eq!(system.ctx.theme(), Theme::Dark);
+        drop(system);
+
+        let mut again = open(Theme::Dark);
+        assert_eq!(
+            again.ctx.options(|o| o.theme_preference),
+            ThemePreference::System
+        );
+        assert_eq!(again.ctx.theme(), Theme::Dark);
+        again.click_theme("浅色");
+        drop(again);
+        let light = open(Theme::Dark);
+        assert_eq!(
+            light.ctx.options(|o| o.theme_preference),
+            ThemePreference::Light
+        );
+        assert_eq!(light.ctx.theme(), Theme::Light);
+    }
+}
+
+#[test]
+fn changing_system_colors_or_closing_an_older_window_does_not_overwrite_a_later_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("data");
+    let open = || Window::with_appearance(crate::INITIAL_SIZE, Some(Theme::Light), &dir);
+    let mut older = open();
+    older.click_theme("跟随系统");
+    let mut newer = open();
+    newer.click_theme("深色");
+    drop(newer);
+    older.system_theme = Some(Theme::Dark);
+    older.draw(vec![]);
+    older.system_theme = Some(Theme::Light);
+    older.draw(vec![]);
+    drop(older);
+    assert_eq!(open().ctx.theme(), Theme::Dark);
+}
+
+#[test]
+fn invalid_appearance_is_preserved_until_a_new_choice_and_write_errors_are_nonfatal() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let file = dir.join("appearance.ini");
+    fs::write(&file, "theme=invalid").unwrap();
+    let mut w = Window::with_appearance(crate::MIN_SIZE, Some(Theme::Dark), dir);
+    w.draw(vec![]);
+    assert_eq!(w.ctx.theme(), Theme::Light);
+    assert!(w.visible("无法读取外观设置，已使用浅色").is_some());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "theme=invalid");
+    w.click_theme("深色");
+    assert!(w.app.appearance_warning.is_none());
+    let saved = fs::read(&file).unwrap();
+    // 模拟无法创建临时文件，让测试在具有管理员权限时也能复现写入失败。
+    let blocked = file.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&blocked, "reserved").unwrap();
+    w.click_theme("浅色");
+    w.draw(vec![]);
+    assert_eq!(w.ctx.theme(), Theme::Light);
+    assert!(
+        w.visible("无法保存外观，请检查程序旁的 data 目录权限")
+            .is_some()
+    );
+    assert_eq!(fs::read(&file).unwrap(), saved);
+    fs::remove_file(&blocked).unwrap();
+    w.click_theme("跟随系统");
+    assert!(w.app.appearance_warning.is_none());
+    assert_eq!(
+        crate::settings::appearance::load(dir).unwrap(),
+        ThemePreference::System
+    );
+}
 
 #[test]
 fn system_mode_tracks_changes_even_while_paused_and_preserves_manual_overrides() {
