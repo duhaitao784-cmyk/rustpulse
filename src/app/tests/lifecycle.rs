@@ -161,7 +161,13 @@ fn unknown_start_and_estimated_exit_are_explicit_even_after_a_failed_scan() {
     assert!(text.contains("PID 321  ·  名称未确认"));
 }
 
-fn frame(key: ProcessKey, start: Instant, second: u64, load: Option<f32>) -> Sample {
+fn frame(
+    key: ProcessKey,
+    start: Instant,
+    second: u64,
+    load: Option<f32>,
+    child_load: Option<f32>,
+) -> Sample {
     let mut data = sample();
     let p = &mut data.processes[0];
     p.key = key;
@@ -170,6 +176,12 @@ fn frame(key: ProcessKey, start: Instant, second: u64, load: Option<f32>) -> Sam
     p.memory_bytes = Some(128 << 20);
     p.read_bytes_sec = Some(4096.0);
     p.write_bytes_sec = Some(0.0);
+    if let Some(cpu) = child_load {
+        let child = &mut data.processes[1];
+        child.parent_pid = Some(key.pid);
+        child.key.started = key.started.map(|at| at + Duration::from_millis(100));
+        child.cpu_percent = Some(cpu);
+    }
     data.sample.at = start + Duration::from_secs(second);
     data.sample.local_time = format!("12:{:02}:{:02}", second / 60, second % 60);
     data.sample.process_history = crate::model::process_history::Frame::capture(&data.processes);
@@ -193,9 +205,11 @@ fn exited_instance_without_a_preopened_window_has_a_summary_and_read_only_histor
             (2, Some(60.0)),
             (12, Some(10.0)),
         ] {
-            w.app.live.push(frame(key, start, second, load));
+            // 只有第二帧有子进程，目标退出后仍应能回看它的贡献。
+            let child = (second == 1).then_some(55.0);
+            w.app.live.push(frame(key, start, second, load, child));
         }
-        w.app.live.push(frame(reused, start, 13, Some(99.0)));
+        w.app.live.push(frame(reused, start, 13, Some(99.0), None));
         w.app.lifecycle.update(report);
         w.key(Key::Num6, Modifiers::CTRL);
         w.click("已退出");
@@ -211,9 +225,6 @@ fn exited_instance_without_a_preopened_window_has_a_summary_and_read_only_histor
         ] {
             assert!(w.visible(label).is_some(), "{label}");
         }
-        w.click("复制记录");
-        let text = w.copied.as_deref().unwrap();
-        assert!(text.contains("累计读取  ≈8.0 KiB") && text.contains("CPU 峰值  60.0%"));
         w.click("查看性能历史");
         w.draw(vec![]);
         for label in [
@@ -231,9 +242,19 @@ fn exited_instance_without_a_preopened_window_has_a_summary_and_read_only_histor
         assert_eq!(w.app.page, Page::Lifecycle);
         w.click("读取 I/O");
         assert!(w.visible("峰值  4.1 KB/s").is_some());
+        w.click("进程组");
+        assert!(w.visible("峰值  5.6 KB/s").is_some());
+        w.click("CPU");
+        assert!(w.visible("峰值  75.0%").is_some());
+        assert!(w.visible("只读快照").is_some());
+        assert!(w.visible("进程详情").is_none());
+        assert!(w.visible("结束进程").is_none());
         w.key(Key::Escape, Modifiers::NONE);
         w.draw(vec![]);
         assert!(w.visible("查看性能历史").is_some());
+        w.click("复制记录");
+        let text = w.copied.as_deref().unwrap();
+        assert!(text.contains("累计读取  ≈8.0 KiB") && text.contains("CPU 峰值  60.0%"));
         w.click("查看父进程");
         assert!(w.visible("查看性能历史").is_none());
         w.click("返回子进程");
@@ -256,8 +277,8 @@ fn a_single_memory_sample_survives_expiry_in_the_open_replay_but_not_on_reopen()
     let start = Instant::now();
     let mut other = key;
     other.pid += 1;
-    w.app.live.push(frame(key, start, 0, None));
-    w.app.live.push(frame(other, start, 600, Some(30.0)));
+    w.app.live.push(frame(key, start, 0, None, None));
+    w.app.live.push(frame(other, start, 600, Some(30.0), None));
     w.app.lifecycle.update(report);
     w.key(Key::Num6, Modifiers::CTRL);
     search(&mut w, "654");
@@ -265,7 +286,7 @@ fn a_single_memory_sample_survives_expiry_in_the_open_replay_but_not_on_reopen()
     w.draw(vec![]);
     w.click("查看性能历史");
     w.draw(vec![]);
-    w.app.live.push(frame(other, start, 601, Some(60.0)));
+    w.app.live.push(frame(other, start, 601, Some(60.0), None));
     w.draw(vec![]);
     assert!(w.visible("内存工作集").is_some());
     assert!(w.visible("峰值  128.0 MiB").is_some());
@@ -306,12 +327,16 @@ fn paused_tracking_replay_respects_the_held_time_and_restores_navigation() {
     let report = session(false);
     let key = report.rows[3].key();
     let start = Instant::now();
-    w.app.live.push(frame(key, start, 0, Some(25.0)));
+    w.app
+        .live
+        .push(frame(key, start, 0, Some(25.0), Some(20.0)));
     w.app.lifecycle.update(report);
     w.app.live.paused = true;
     w.key(Key::Num6, Modifiers::CTRL);
     w.click("追踪中");
-    w.app.live.push(frame(key, start, 50, Some(75.0)));
+    w.app
+        .live
+        .push(frame(key, start, 50, Some(75.0), Some(15.0)));
     search(&mut w, "654");
     w.click("worker.exe");
     w.draw(vec![]);
@@ -320,6 +345,8 @@ fn paused_tracking_replay_respects_the_held_time_and_restores_navigation() {
     w.draw(vec![]);
     assert!(!w.app.live.paused);
     assert!(w.visible("峰值  25.0%").is_some());
+    w.click("进程组");
+    assert!(w.visible("峰值  45.0%").is_some());
     w.click("关闭");
     w.draw(vec![]);
     w.click("关闭");

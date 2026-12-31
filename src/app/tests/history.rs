@@ -107,20 +107,31 @@ fn ranking_click_replays_the_original_instance_and_preserves_the_selected_instan
     old.processes[0].cpu_percent = Some(57.0);
     old.processes[9].memory_bytes = Some(470 << 20);
     old.processes[1].key.started = None;
+    old.processes[4].parent_pid = Some(old.processes[0].key.pid);
+    old.processes[2].parent_pid = Some(old.processes[9].key.pid);
     old.sample.rankings = Rankings::capture(&old.processes);
     old.sample.process_history = Frame::capture(&old.processes);
+    // 20 秒后两个父进程仍在，子进程已经退出。再过一秒，所有 PID 均被复用。
+    let mut later = frame_at(start, 320);
+    for i in [0, 9] {
+        later.processes[i].key = old.processes[i].key;
+    }
+    later.sample.rankings = Rankings::capture(&later.processes);
+    later.sample.process_history = Frame::capture(&later.processes);
     w.app.update_data(Ok(old));
-    w.app.update_data(Ok(frame_at(start, 301)));
+    w.app.update_data(Ok(later));
+    w.app.update_data(Ok(frame_at(start, 321)));
     w.key(Key::Num2, Modifiers::CTRL);
     w.click("实时 · 1 秒");
     w.click("历史回溯");
     w.key(Key::ArrowLeft, Modifiers::NONE);
+    w.key(Key::ArrowLeft, Modifiers::NONE);
     w.click("p300-2.exe");
     assert!(w.visible("进程回溯").is_none());
 
-    for (name, metric, value) in [
-        ("p300-1.exe", "CPU", "57.0%"),
-        ("p300-10.exe", "内存", "470.0 MiB"),
+    for (name, metric, value, total) in [
+        ("p300-1.exe", "CPU", "57.0%", "59.0%"),
+        ("p300-10.exe", "内存", "470.0 MiB", "545.0 MiB"),
     ] {
         w.click(name);
         w.draw(vec![]);
@@ -128,6 +139,13 @@ fn ranking_click_replays_the_original_instance_and_preserves_the_selected_instan
         assert!(w.visible(&format!("峰值  {value}")).is_some());
         let mark = format!("选中时刻  10:05:00  ·  {metric}  {value}");
         assert!(w.visible(&mark).is_some(), "{mark}");
+        w.click("60 秒");
+        w.click("进程组");
+        assert!(w.visible("60 秒前").is_some());
+        let group_mark = format!("选中时刻  10:05:00  ·  {metric}  {total}");
+        assert!(w.visible(&group_mark).is_some(), "{group_mark}");
+        w.click("单进程");
+        assert!(w.visible(&mark).is_some());
         assert!(w.visible("进程详情").is_none());
         assert!(w.visible("结束进程").is_none());
         w.key(Key::ArrowRight, Modifiers::NONE);

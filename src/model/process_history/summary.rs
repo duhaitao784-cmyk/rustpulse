@@ -59,6 +59,7 @@ mod tests {
         SamplePoint {
             at,
             time: String::new(),
+            group: None,
             readings: Readings {
                 read_bytes_sec: read,
                 write_bytes_sec: write,

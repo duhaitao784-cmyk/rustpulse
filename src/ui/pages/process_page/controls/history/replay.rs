@@ -71,7 +71,7 @@ impl History {
         };
         if let Some(at) = mark {
             if let Some(sample) = window.iter().find(|s| s.at == at) {
-                let value = self.metric.format(self.metric.value(sample.readings));
+                let value = self.metric.reading(sample, self.scope).formatted();
                 return format!(
                     "选中时刻  {}  ·  {}  {value}",
                     sample.time,

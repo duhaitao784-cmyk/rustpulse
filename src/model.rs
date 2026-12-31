@@ -3,6 +3,7 @@ pub mod daily;
 pub mod history;
 pub mod lifecycle;
 pub mod network;
+pub mod process_group;
 pub mod process_history;
 pub mod system;
 

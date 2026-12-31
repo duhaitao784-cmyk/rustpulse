@@ -34,6 +34,19 @@ pub(super) fn show(ui: &Ui, t: Theme, panel: &Panel, at: Pos2) -> Option<Intent>
         divider(ui, t);
         let details = item(ui, t, icons::INFO, "查看进程详情", Ok(()), false);
         let history = item(ui, t, icons::CHART_LINE_UP, "查看性能历史", Ok(()), false);
+        let group = item(
+            ui,
+            t,
+            icons::TREE_STRUCTURE,
+            "查看进程组历史",
+            panel
+                .process
+                .key
+                .started
+                .map(|_| ())
+                .ok_or(ActionError::Unverified),
+            false,
+        );
         let reveal = item(
             ui,
             t,
@@ -55,6 +68,8 @@ pub(super) fn show(ui: &Ui, t: Theme, panel: &Panel, at: Pos2) -> Option<Intent>
             Some(Intent::Details)
         } else if history {
             Some(Intent::History)
+        } else if group {
+            Some(Intent::GroupHistory)
         } else if reveal {
             Some(Intent::Run(Action::Reveal))
         } else if end {

@@ -1,4 +1,4 @@
-use crate::model::{Process, ProcessKey};
+use crate::model::{Process, ProcessKey, process_group};
 use std::collections::{HashMap, HashSet};
 
 /// 指向当前快照的行。连接线只需记录屏幕能画下的层级，遍历本身不限制深度。
@@ -59,62 +59,15 @@ impl Folds {
     }
 }
 
-fn parents(data: &[Process], by_pid: &HashMap<u32, usize>) -> Vec<Option<usize>> {
-    let mut parent: Vec<_> = data
-        .iter()
-        .map(|p| {
-            let pid = p.parent_pid?;
-            if pid == 0 || pid == p.key.pid {
-                return None;
-            }
-            let &i = by_pid.get(&pid)?;
-            // 父进程可能已经退出，原 PID 被更晚启动的进程占用。
-            if let (Some(start), Some(child)) = (data[i].key.started, p.key.started)
-                && start > child
-            {
-                return None;
-            }
-            Some(i)
-        })
-        .collect();
-
-    // 启动时间缺失时，异常的父链可能成环。固定断开环中最小 PID 的父边，
-    // 保证刷新或排序后根节点不变，每个进程都能从某个根到达。
-    let mut seen = vec![false; data.len()];
-    let mut path: Vec<usize> = Vec::new();
-    for start in 0..data.len() {
-        path.clear();
-        let mut next = Some(start);
-        while let Some(i) = next {
-            if seen[i] {
-                if let Some(pos) = path.iter().position(|&node| node == i)
-                    && let Some(&root) = path[pos..].iter().min_by_key(|&&node| data[node].key.pid)
-                {
-                    parent[root] = None;
-                }
-                break;
-            }
-            seen[i] = true;
-            path.push(i);
-            next = parent[i];
-        }
-    }
-    parent
-}
-
 impl Tree {
     /// 汇总与显示共用同一份父子关系，避免 PID 复用或断环后两者归属不一致。
     pub fn prepare(&mut self, data: &[Process]) -> Vec<Option<usize>> {
-        let by_pid: HashMap<_, _> = data
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.key.pid, i))
-            .collect();
+        let (by_pid, parents) = process_group::prepare(data);
         self.normal.retain_live(&by_pid, data);
         if let Some(search) = &mut self.search {
             search.retain_live(&by_pid, data);
         }
-        parents(data, &by_pid)
+        parents
     }
 
     /// 先按表头顺序分配到各自的兄弟列表，再以深度优先顺序生成虚拟滚动行。

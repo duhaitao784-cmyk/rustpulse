@@ -6,7 +6,7 @@ mod tree;
 mod usage;
 
 use super::Page;
-use crate::model::{Process, ProcessKey, ProcessState};
+use crate::model::{Process, ProcessKey, ProcessState, process_group::Usage};
 use crate::ui::{
     LiveView,
     components::{Resource, action, format_memory, icon, metric_cards, panel, row, search_box},
@@ -18,7 +18,6 @@ use egui::{Align2, FontId, Key, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icons;
 use list::{Column, ProcessList};
 pub(super) use name::process_icon;
-use usage::Usage;
 
 #[derive(Default)]
 pub struct ProcessPage {
@@ -356,7 +355,10 @@ fn group_tip(process: &Process, usage: &Usage) -> String {
             counts[0], counts[1], counts[2], counts[3],
         ));
     }
-    tip.push_str("\n工作集相加可能重复计算共享内存\n详情和右键操作仅针对本进程");
+    tip.push_str("\n工作集相加可能重复计算共享内存");
+    if process.key.started.is_some() {
+        tip.push_str("\n右键可查看进程组历史，结束操作只针对本进程");
+    }
     tip
 }
 

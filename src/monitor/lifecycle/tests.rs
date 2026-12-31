@@ -218,7 +218,18 @@ fn real_child_times_and_parent_match_windows() {
         .process_history
         .get(ended.key())
         .expect("退出记录应能匹配到原实例的采样");
-    assert!(readings.memory_bytes.is_some());
+    let child_memory = readings.memory_bytes.unwrap();
+    let history = [sample].into();
+    let points = crate::model::process_history::snapshot(&history, parent.key(), None);
+    let group = points[0]
+        .group
+        .expect("子进程退出后仍可回看父进程当时的整组读数");
+    // 其他并行测试也可能持有子进程，因此只对已知成员检查下限。
+    assert!(group.members >= 2);
+    assert!(
+        group.readings.memory_bytes.unwrap()
+            >= points[0].readings.memory_bytes.unwrap() + child_memory
+    );
     assert_eq!(ended.parent.as_ref().unwrap().pid, parent.pid);
     assert!(record.exited.is_none());
     assert_eq!(last.rows.iter().filter(|p| p.id == record.id).count(), 1);

@@ -9,6 +9,8 @@ fn memory_event(w: &mut Window) -> Alert {
     let mut data = sample();
     data.sample.local_time = "09:25:41".into();
     data.processes[0].memory_bytes = Some(3 << 30);
+    data.processes[1].parent_pid = Some(data.processes[0].key.pid);
+    data.processes[1].memory_bytes = Some(512 << 20);
     data.sample.rankings = Rankings::capture(&data.processes);
     data.sample.process_history = Frame::capture(&data.processes);
     let process = &data.processes[0];
@@ -123,6 +125,9 @@ fn clicking_an_exited_alert_replays_only_the_original_process_and_returns_to_the
             assert!(w.visible(label).is_some(), "{label}");
         }
         assert!(w.visible("峰值  9.00 GiB").is_none());
+        w.click("进程组");
+        assert!(w.visible("选中时刻  09:25:41  ·  内存  3.50 GiB").is_some());
+        assert!(w.visible("峰值  3.50 GiB").is_some());
         assert!(w.visible("进程详情").is_none());
         w.key(Key::Escape, Modifiers::NONE);
         assert_eq!(w.app.page, Page::Alerts);

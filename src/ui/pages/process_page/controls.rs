@@ -42,6 +42,7 @@ enum View {
 enum Intent {
     Details,
     History,
+    GroupHistory,
     Confirm,
     Run(Action),
     Close,
@@ -132,6 +133,10 @@ impl ProcessControls {
                 match intent {
                     Intent::Details => panel.view = View::Details,
                     Intent::History => panel.view = View::History,
+                    Intent::GroupHistory => {
+                        panel.history.scope = history::Scope::Group;
+                        panel.view = View::History;
+                    }
                     Intent::Confirm => panel.view = View::Confirm,
                     Intent::Close => self.panel = None,
                     Intent::Run(action) => {

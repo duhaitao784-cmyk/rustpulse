@@ -1,4 +1,4 @@
-use super::{Metric, Series};
+use super::{Metric, Scope, Series, scope::members};
 use crate::{model::MAX_SAMPLE_GAP, ui::theme::Theme};
 use egui::{Align2, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 
@@ -13,6 +13,8 @@ pub(super) fn show(
 ) {
     let p = ui.painter();
     let color = data.metric.color(t);
+    let show_count =
+        data.scope == Scope::Group && area.height() >= 205.0 && !data.samples.is_empty();
     let chart = Rect::from_min_max(
         area.min
             + vec2(
@@ -23,8 +25,14 @@ pub(super) fn show(
                 },
                 16.0,
             ),
-        area.max - vec2(34.0, 27.0),
+        area.max - vec2(34.0, if show_count { 80.0 } else { 27.0 }),
     );
+    let axis = area.bottom() - 27.0;
+    let timeline = Rect::from_min_max(chart.min, pos2(chart.right(), axis));
+    if show_count {
+        let strip = Rect::from_min_max(chart.left_bottom() + vec2(0.0, 13.0), timeline.max);
+        member_chart(p, t, strip, data, seconds);
+    }
     let steps = if chart.height() >= 130.0 { 4 } else { 2 };
     for i in 0..=steps {
         let ratio = i as f64 / steps as f64;
@@ -67,7 +75,7 @@ pub(super) fn show(
         };
         p.vline(x, chart.y_range(), t.border());
         p.text(
-            pos2(x, chart.bottom() + 15.0),
+            pos2(x, axis + 15.0),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(12.0),
@@ -79,8 +87,8 @@ pub(super) fn show(
         && let Some(sample) = data.samples.iter().find(|s| s.at == mark)
     {
         let x = chart.right() - chart.width() * data.age(sample) / seconds as f32;
-        p.vline(x, chart.y_range(), Stroke::new(1.5, t.blue));
-        if let Some(value) = data.metric.value(sample.readings) {
+        p.vline(x, timeline.y_range(), Stroke::new(1.5, t.blue));
+        if let Some(value) = data.metric.reading(sample, data.scope).value {
             let point = pos2(x, chart.bottom() - data.fraction(value) * chart.height());
             p.circle_filled(point, 5.5, t.panel);
             p.circle_filled(point, 4.0, t.blue);
@@ -99,10 +107,12 @@ pub(super) fn show(
             t.panel,
         );
         p.galley(chart.center() - text.size() * 0.5, text, t.secondary);
-        return;
+        if data.scope == Scope::Single {
+            return;
+        }
     }
     let response = ui.interact(
-        chart.expand(3.0),
+        timeline.expand(3.0),
         ui.make_persistent_id("process-plot"),
         Sense::hover(),
     );
@@ -122,8 +132,8 @@ pub(super) fn show(
         return;
     }
     let x = chart.right() - chart.width() * age / seconds as f32;
-    p.vline(x, chart.y_range(), Stroke::new(1.0, color));
-    if let Some(value) = data.metric.value(sample.readings) {
+    p.vline(x, timeline.y_range(), Stroke::new(1.0, color));
+    if let Some(value) = data.metric.reading(sample, data.scope).value {
         let point = pos2(x, chart.bottom() - data.fraction(value) * chart.height());
         p.circle_filled(point, 5.0, t.panel);
         p.circle_filled(point, 3.5, color);
@@ -134,10 +144,87 @@ pub(super) fn show(
         .gap(12.0)
         .show(|ui| {
             ui.set_min_width(156.0);
-            ui.monospace(&sample.time);
-            for metric in Metric::ALL {
-                let value = metric.format(metric.value(sample.readings));
-                ui.colored_label(metric.color(t), format!("{}   {value}", metric.label()));
+            if data.scope == Scope::Group {
+                ui.strong(format!("{}  ·  共 {} 个进程", sample.time, members(sample)));
+                egui::Grid::new("group-readings")
+                    .spacing(vec2(14.0, 4.0))
+                    .show(ui, |ui| {
+                        for label in ["指标", "整组合计", "本进程", "有效数"] {
+                            ui.weak(label);
+                        }
+                        ui.end_row();
+                        for metric in Metric::ALL {
+                            let group = metric.reading(sample, Scope::Group);
+                            ui.label(metric.label());
+                            ui.colored_label(metric.color(t), group.formatted());
+                            ui.label(metric.reading(sample, Scope::Single).formatted());
+                            ui.label(format!("{}/{}", group.known, members(sample)));
+                            ui.end_row();
+                        }
+                    });
+            } else {
+                ui.monospace(&sample.time);
+                for metric in Metric::ALL {
+                    let value = metric.reading(sample, data.scope).formatted();
+                    ui.colored_label(metric.color(t), format!("{}   {value}", metric.label()));
+                }
             }
         });
+}
+
+/// 与资源曲线共用时间轴。只在连续采样间画阶梯，留出漏采空档。
+fn member_chart(p: &egui::Painter, t: Theme, area: Rect, data: &Series<'_>, seconds: u64) {
+    let low = data.samples.iter().map(members).min().unwrap_or(1);
+    let high = data.samples.iter().map(members).max().unwrap_or(1);
+    let font = FontId::proportional(12.0);
+    p.rect_filled(area, 4, t.surface);
+    p.text(
+        area.left_center() - vec2(9.0, 0.0),
+        Align2::RIGHT_CENTER,
+        "进程数",
+        font.clone(),
+        t.muted,
+    );
+    let y = |n: usize| {
+        if high == low {
+            area.center().y
+        } else {
+            area.bottom() - 6.0 - (area.height() - 12.0) * (n - low) as f32 / (high - low) as f32
+        }
+    };
+    let tick = |n| {
+        p.text(
+            pos2(area.right() + 6.0, y(n)),
+            Align2::LEFT_CENTER,
+            n,
+            font.clone(),
+            t.muted,
+        );
+    };
+    tick(high);
+    if low != high {
+        tick(low);
+    }
+    let stroke = Stroke::new(1.7, t.blue);
+    for segment in data
+        .samples
+        .chunk_by(|a, b| b.at.duration_since(a.at) <= MAX_SAMPLE_GAP)
+    {
+        let mut line = Vec::<egui::Pos2>::with_capacity(segment.len());
+        for sample in segment {
+            let x = area.right() - area.width() * data.age(sample) / seconds as f32;
+            let next = pos2(x, y(members(sample)));
+            if let Some(previous) = line.last()
+                && previous.y != next.y
+            {
+                line.push(pos2(x, previous.y));
+            }
+            line.push(next);
+        }
+        if line.len() == 1 {
+            p.circle_filled(line[0], 2.0, t.blue);
+        } else {
+            p.line(line, stroke);
+        }
+    }
 }

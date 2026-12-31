@@ -1,6 +1,7 @@
 mod plot;
 mod replay;
 pub use replay::Replay;
+mod scope;
 mod series;
 
 use super::{ActionError, Intent, Panel, dialogs::secondary};
@@ -19,6 +20,12 @@ use crate::{
 use egui::{Align2, Context, FontId, Rect, Ui, pos2, vec2};
 use series::{Metric, Series};
 use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    Single,
+    Group,
+}
 
 /// 只读回溯和实时窗口共用曲线与读数，历史记录没有实时进程的操作入口。
 struct Dialog<'a> {
@@ -39,6 +46,7 @@ enum Source<'a> {
 }
 
 pub(super) struct History {
+    pub(super) scope: Scope,
     samples: Vec<Point>,
     checked: Option<Instant>,
     metric: Metric,
@@ -48,6 +56,7 @@ pub(super) struct History {
 impl Default for History {
     fn default() -> Self {
         Self {
+            scope: Scope::Single,
             samples: Vec::new(),
             checked: None,
             metric: Metric::Cpu,
@@ -95,7 +104,10 @@ impl History {
             let active = self.metric == metric;
             let click = strip.item(ui, i, ("process-metric", metric), active.then_some(color));
             let rect = click.rect;
-            let current = self.samples.last().and_then(|s| metric.value(s.readings));
+            let current = self.samples.last().map_or_else(
+                || metric.format(None),
+                |s| metric.reading(s, self.scope).formatted(),
+            );
             let x = rect.center().x;
             p.text(
                 pos2(x, rect.top() + if compact { 16.0 } else { 21.0 }),
@@ -107,7 +119,7 @@ impl History {
             p.text(
                 pos2(x, rect.top() + if compact { 36.0 } else { 45.0 }),
                 Align2::CENTER_CENTER,
-                metric.format(current),
+                current,
                 strong(if compact || rect.width() < 138.0 {
                     14.0
                 } else {
@@ -118,10 +130,10 @@ impl History {
             if !compact {
                 let area =
                     Rect::from_min_max(rect.min + vec2(15.0, 64.0), rect.max - vec2(15.0, 13.0));
-                let data = Series::new(metric, self.window());
+                let data = Series::new(metric, self.window(), self.scope);
                 data.draw(p, area, seconds, color);
             }
-            if click.on_hover_text(metric.hint()).clicked() {
+            if click.on_hover_text(metric.hint(self.scope)).clicked() {
                 self.metric = metric;
                 ui.ctx().request_repaint();
             }
@@ -211,20 +223,24 @@ impl Dialog<'_> {
             modal(ctx, t, "process-history", if compact { 13 } else { 22 }).show(ctx, |ui| {
                 ui.set_width((bounds.width() - 64.0).min(696.0));
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let gap = if compact { 6.0 } else { 14.0 };
+                let gap = if compact { 4.0 } else { 12.0 };
                 self.heading(ui, t);
                 ui.add_space(gap);
+                if self.key.started.is_some() {
+                    history.scope_switch(ui, t, compact);
+                    ui.add_space(gap);
+                }
                 let replay = matches!(self.source, Source::Replay { .. });
                 history.tabs(ui, t, compact, history.plot_seconds(replay));
                 ui.add_space(gap);
                 history.toolbar(ui, t, replay);
                 let height = if compact {
-                    (bounds.height() - 235.0).clamp(106.0, 204.0)
+                    (bounds.height() - 263.0).clamp(96.0, 226.0)
                 } else {
-                    (bounds.height() - 352.0).clamp(156.0, 265.0)
+                    (bounds.height() - 384.0).clamp(156.0, 318.0)
                 };
                 let area = row(ui, height);
-                let data = Series::new(history.metric, history.window());
+                let data = Series::new(history.metric, history.window(), history.scope);
                 plot::show(
                     ui,
                     t,

@@ -5,6 +5,10 @@ use crate::{
 };
 
 fn snapshot(key: ProcessKey, start: Instant, second: u64, load: u32) -> Snapshot {
+    capture(fixture(key, start, second, load))
+}
+
+fn fixture(key: ProcessKey, start: Instant, second: u64, load: u32) -> Snapshot {
     let mut data = sample();
     data.sample.at = start + Duration::from_secs(second);
     data.sample.local_time = format!("10:{:02}:{:02}", second / 60, second % 60);
@@ -15,7 +19,7 @@ fn snapshot(key: ProcessKey, start: Instant, second: u64, load: u32) -> Snapshot
     target.memory_bytes = Some((u64::from(load) * 10) << 20);
     target.read_bytes_sec = Some(load as f32 * 1_000.0);
     target.write_bytes_sec = Some(load as f32 * 1_000_000.0);
-    // 目标进程从未进入 CPU 和内存前五名，打开弹窗前的历史仍应可查。
+    // 在单进程测试中，目标没有进入前五名，打开弹窗前的历史仍应可查。
     data.processes = (1..=5)
         .map(|i| {
             let mut other = target.clone();
@@ -27,6 +31,10 @@ fn snapshot(key: ProcessKey, start: Instant, second: u64, load: u32) -> Snapshot
         })
         .collect();
     data.processes.push(target);
+    data
+}
+
+fn capture(mut data: Snapshot) -> Snapshot {
     data.sample.rankings = Rankings::capture(&data.processes);
     data.sample.process_history = Frame::capture(&data.processes);
     data
@@ -45,6 +53,25 @@ fn open_menu(size: Vec2) -> (Window, ProcessKey, Instant) {
     w.click_with("tracked.exe", PointerButton::Secondary);
     w.draw(vec![]);
     (w, key, start)
+}
+
+fn click_metric(w: &mut Window, label: &str) {
+    // 从最上层找，避免点到弹窗下面的同名表头。
+    let (_, rect) = w
+        .labels
+        .iter()
+        .rev()
+        .find(|(text, _)| text == label)
+        .unwrap();
+    assert!(w.screen.contains_rect(*rect));
+    w.click_at(rect.center(), PointerButton::Primary);
+}
+
+fn hover_at(w: &mut Window, pos: Pos2) {
+    w.draw(vec![Event::PointerMoved(pos)]);
+    for _ in 0..40 {
+        w.draw(vec![]);
+    }
 }
 
 #[test]
@@ -82,15 +109,7 @@ fn details_and_all_four_history_metrics_are_reachable_at_both_sizes() {
             ("写入 I/O", "写入速率", "峰值  8.0 MB/s"),
             ("CPU", "CPU 使用率", "峰值  8.0%"),
         ] {
-            // 从最上层找，避免点到弹窗下面的同名表头。
-            let (_, rect) = w
-                .labels
-                .iter()
-                .rev()
-                .find(|(text, _)| text == label)
-                .unwrap();
-            assert!(w.screen.contains_rect(*rect));
-            w.click_at(rect.center(), PointerButton::Primary);
+            click_metric(&mut w, label);
             assert!(w.visible(title).is_some(), "{title}");
             assert!(w.visible(peak).is_some(), "{peak}");
         }
@@ -103,14 +122,18 @@ fn details_and_all_four_history_metrics_are_reachable_at_both_sizes() {
 }
 
 #[test]
-fn paused_tree_history_shows_only_the_parent_and_preserves_the_paused_view() {
+fn paused_tree_history_defaults_to_the_parent_and_can_include_hidden_children() {
     let mut w = Window::open(crate::INITIAL_SIZE);
     let key = actual_key(std::process::id());
-    let mut data = snapshot(key, Instant::now(), 0, 7);
+    let mut data = fixture(key, Instant::now(), 0, 7);
     data.processes[0].parent_pid = Some(key.pid);
-    w.app.update_data(Ok(data));
+    w.app.update_data(Ok(capture(data)));
     w.click("进程树");
     w.click("全部折叠");
+    w.key(Key::F, Modifiers::CTRL);
+    w.draw(vec![Event::Text("tracked".into())]);
+    w.draw(vec![]);
+    assert!(w.visible("other.exe").is_none());
     w.click("实时 · 1 秒");
     assert!(w.visible("22.0%").is_some());
     w.click_with("tracked.exe", PointerButton::Secondary);
@@ -118,10 +141,134 @@ fn paused_tree_history_shows_only_the_parent_and_preserves_the_paused_view() {
     w.click("查看性能历史");
     w.draw(vec![]);
     assert!(w.visible("峰值  7.0%").is_some());
+    w.click("进程组");
+    assert!(w.visible("峰值  22.0%").is_some());
     assert!(w.visible("已暂停刷新").is_some());
     w.click("关闭");
     assert!(w.app.live.paused);
     assert!(w.visible("22.0%").is_some());
+    assert!(w.visible("other.exe").is_none());
+}
+
+#[test]
+fn group_history_keeps_members_from_each_frame_across_time_and_scope_changes() {
+    for size in [crate::INITIAL_SIZE, crate::MIN_SIZE] {
+        let mut w = Window::open(size);
+        let key = actual_key(std::process::id());
+        let start = Instant::now();
+        let chain = |key: ProcessKey, second, load, depth| {
+            let mut data = fixture(key, start, second, load);
+            let parent = data.processes.pop().unwrap();
+            data.processes.truncate(depth);
+            let mut pid = key.pid;
+            for child in &mut data.processes {
+                child.parent_pid = Some(pid);
+                pid = child.key.pid;
+            }
+            data.processes.push(parent);
+            capture(data)
+        };
+        // 打开菜单时只剩父进程，前两帧分别包含子进程和孙进程、仅子进程。
+        for frame in [
+            chain(key, 0, 8, 2),
+            chain(key, 15, 5, 1),
+            chain(key, 30, 2, 0),
+        ] {
+            w.app.update_data(Ok(frame));
+        }
+        w.draw(vec![]);
+        w.click_with("tracked.exe", PointerButton::Secondary);
+        w.draw(vec![]);
+        w.click("查看进程组历史");
+        w.draw(vec![]);
+        assert!(w.visible("峰值  38.0%").is_some());
+        if size == crate::INITIAL_SIZE {
+            // 进程数与资源图共用时间轴，指向最早一帧时应能看到已经退出的两个后代。
+            let left = w.visible("60 秒前").unwrap().center().x;
+            let right = w.visible("10:00:30").unwrap().center().x;
+            let y = w.visible("进程数").unwrap().center().y;
+            hover_at(&mut w, egui::pos2((left + right) / 2.0, y));
+            for label in [
+                "10:00:00  ·  共 3 个进程",
+                "整组合计",
+                "本进程",
+                "38.0%",
+                "8.0%",
+                "3/3",
+            ] {
+                assert!(w.visible(label).is_some(), "{label}");
+            }
+        }
+        w.click("15 秒");
+        assert!(w.visible("平均  11.0%").is_some());
+        for (label, group, single) in [
+            ("内存", "306.0 MiB", "50.0 MiB"),
+            ("读取 I/O", "10.0 KB/s", "5.0 KB/s"),
+            ("写入 I/O", "10.0 MB/s", "5.0 MB/s"),
+            ("CPU", "20.0%", "5.0%"),
+        ] {
+            click_metric(&mut w, label);
+            assert!(w.visible(&format!("峰值  {group}")).is_some(), "{label}");
+            w.click("单进程");
+            assert!(w.visible(&format!("峰值  {single}")).is_some(), "{label}");
+            w.click("进程组");
+            assert!(w.visible("15 秒前").is_some());
+        }
+        w.app.update_data(Ok(chain(key, 31, 3, 1)));
+        w.draw(vec![]);
+        assert!(w.visible("峰值  18.0%").is_some());
+        let reused = ProcessKey {
+            started: key.started.map(|t| t + Duration::from_nanos(100)),
+            ..key
+        };
+        w.app.update_data(Ok(chain(reused, 32, 45, 2)));
+        w.draw(vec![]);
+        assert!(w.visible("已退出").is_some());
+        assert!(w.visible("峰值  18.0%").is_some());
+        w.click("10 分钟");
+        assert!(w.visible("峰值  38.0%").is_some());
+    }
+}
+
+#[test]
+fn group_history_marks_partial_readings_per_metric_and_preserves_zero() {
+    let mut w = Window::open(crate::MIN_SIZE);
+    let key = actual_key(std::process::id());
+    let mut data = fixture(key, Instant::now(), 0, 4);
+    let mut parent = data.processes.pop().unwrap();
+    parent.write_bytes_sec = None;
+    let mut child = data.processes.pop().unwrap();
+    child.parent_pid = Some(key.pid);
+    child.cpu_percent = None;
+    child.read_bytes_sec = Some(0.0);
+    child.write_bytes_sec = None;
+    data.processes = vec![parent, child];
+    w.app.update_data(Ok(capture(data)));
+    w.draw(vec![]);
+    w.click_with("tracked.exe", PointerButton::Secondary);
+    w.draw(vec![]);
+    w.click("查看进程组历史");
+    w.draw(vec![]);
+    for label in [
+        "4.0%*",
+        "平均  4.0%*",
+        "峰值  4.0%*",
+        "296.0 MiB",
+        "4.0 KB/s",
+    ] {
+        assert!(w.visible(label).is_some(), "{label}");
+    }
+    click_metric(&mut w, "写入 I/O");
+    assert!(w.visible("峰值  —").is_some());
+    let end = w.visible("10:00:00").unwrap().center();
+    hover_at(&mut w, end - egui::vec2(0.0, 42.0));
+    for ratio in ["0/2", "1/2", "2/2"] {
+        assert!(w.visible(ratio).is_some(), "{ratio}");
+    }
+    w.click("单进程");
+    click_metric(&mut w, "CPU");
+    assert!(w.visible("峰值  4.0%").is_some());
+    assert!(w.visible("4.0%*").is_none());
 }
 
 #[test]
@@ -178,8 +325,11 @@ fn missing_identity_or_an_interrupted_scan_does_not_splice_values_or_claim_exit(
     w.draw(vec![]);
     w.click_with("tracked.exe", PointerButton::Secondary);
     w.draw(vec![]);
+    w.click("查看进程组历史");
+    assert!(w.visible("性能历史").is_none());
     w.click("查看性能历史");
     w.draw(vec![]);
+    assert!(w.visible("进程组").is_none());
     assert!(w.visible("无法核实进程启动时间，未记录历史").is_some());
     assert!(w.visible("峰值  —").is_some());
 }
@@ -193,10 +343,7 @@ fn hover_matches_all_four_values_at_the_same_instant_and_skips_gaps() {
     let right = w.visible("10:01:40").unwrap().center();
     let hover = |w: &mut Window, fraction| {
         let pos = egui::pos2(egui::lerp(left.x..=right.x, fraction), left.y - 65.0);
-        w.draw(vec![Event::PointerMoved(pos)]);
-        for _ in 0..40 {
-            w.draw(vec![]);
-        }
+        hover_at(w, pos);
     };
     hover(&mut w, 0.5);
     for label in [
