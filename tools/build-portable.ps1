@@ -26,7 +26,7 @@ if ($heading -cnotmatch "^$([regex]::Escape($Tag)) - [0-9]{4}-[0-9]{2}-[0-9]{2}$
 
 $target = 'x86_64-pc-windows-msvc'
 cargo build --locked --release --target $target
-cargo test --locked --release --target $target -- settings:: monitor::alerts::archive::tests:: monitor::daily::tests::optional_summary monitor::daily::tests::blocked_data_directory update::
+cargo test --locked --release --target $target -- settings:: model::alerts::statistics:: monitor::alerts::archive::tests:: monitor::daily::tests::optional_summary monitor::daily::tests::blocked_data_directory update::
 
 $bin = Get-Item -LiteralPath "target/$target/release/rustpulse.exe"
 if ($bin.VersionInfo.ProductVersion -cne $package.version) {

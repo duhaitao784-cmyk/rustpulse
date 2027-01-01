@@ -1,22 +1,11 @@
 use super::*;
 use crate::{
-    model::alerts::{Metric, RETENTION_DAYS, Scope},
+    model::alerts::{Metric, Scope, statistics::Period},
     ui::components::search_box,
 };
-use chrono::NaiveDate;
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Period {
-    Today,
-    Yesterday,
-    Week,
-    #[default]
-    Month,
-}
-
 #[derive(Default, PartialEq, Eq)]
 pub(super) struct Filters {
-    period: Period,
+    pub(super) period: Period,
     metric: Option<Metric>,
     scope: Option<Scope>,
     muted: Option<bool>,
@@ -24,24 +13,42 @@ pub(super) struct Filters {
 }
 
 impl Filters {
-    pub fn matches(&self, today: NaiveDate, event: &Alert, query: &str, pid: Option<u32>) -> bool {
-        let age = today
-            .signed_duration_since(event.trigger.wall_at.date_naive())
-            .num_days();
-        let in_range = match self.period {
-            Period::Today => age == 0,
-            Period::Yesterday => age == 1,
-            Period::Week => (0..7).contains(&age),
-            Period::Month => (0..RETENTION_DAYS).contains(&age),
-        };
-        in_range
-            && self.metric.is_none_or(|m| m == event.metric)
-            && self.scope.is_none_or(|s| s == event.scope)
-            && self.muted.is_none_or(|m| m == event.origin.muted)
-            && match pid {
-                Some(number) => event.key.pid == number,
-                None => query.is_empty() || event.name.to_lowercase().contains(query),
-            }
+    pub fn predicate(&self, today: NaiveDate) -> impl Fn(&Alert) -> bool + '_ {
+        let query = self.query.trim().to_lowercase();
+        let pid = query.parse::<u32>().ok();
+        let (first, last) = self.period.dates(today);
+        move |event| {
+            (first..=last).contains(&event.trigger.wall_at.date_naive())
+                && self.metric.is_none_or(|m| m == event.metric)
+                && self.scope.is_none_or(|s| s == event.scope)
+                && self.muted.is_none_or(|m| m == event.origin.muted)
+                && match pid {
+                    Some(number) => event.key.pid == number,
+                    None => query.is_empty() || event.name.to_lowercase().contains(&query),
+                }
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        let mut parts = vec![match self.period {
+            Period::Today => "今天",
+            Period::Yesterday => "昨天",
+            Period::Week => "近 7 天",
+            Period::Month => "近 30 天",
+        }];
+        if let Some(metric) = self.metric {
+            parts.push(metric.label());
+        }
+        if let Some(scope) = self.scope {
+            parts.push(scope.label());
+        }
+        if let Some(muted) = self.muted {
+            parts.push(if muted { "静音" } else { "非静音" });
+        }
+        if !self.query.trim().is_empty() {
+            parts.push(self.query.trim());
+        }
+        parts.join("  ·  ")
     }
 
     pub fn show(&mut self, ui: &mut Ui, t: Theme, gap: f32, shortcuts: bool) -> bool {
@@ -131,7 +138,7 @@ impl Filters {
     }
 }
 
-fn tabs<T: Copy + Eq, const N: usize>(
+pub(super) fn tabs<T: Copy + Eq, const N: usize>(
     ui: &Ui,
     t: Theme,
     rail: Rect,

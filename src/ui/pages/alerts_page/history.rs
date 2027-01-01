@@ -1,10 +1,11 @@
 //! 提醒历史是独立的查询视图。进入历史不确认新提醒，点击记录总是先打开原始快照。
+mod analysis;
 mod dialog;
 mod filters;
 
 use super::{Alert, Page, Report, Theme, records};
 use crate::{
-    model::alerts::{Archive, ArchiveAction},
+    model::alerts::{Archive, ArchiveAction, Scope, statistics::Statistics},
     ui::{
         brand::Symbol,
         components::{action, header_button, heading, icon, panel, row, segment, status_chip},
@@ -17,8 +18,21 @@ use egui_phosphor::regular as icons;
 use filters::Filters;
 use std::sync::Arc;
 
+pub(super) enum Action {
+    Snapshot(Arc<Alert>),
+    Rule(String, Scope),
+}
+
+enum Focus {
+    Application(Arc<str>, Scope),
+    Day(NaiveDate),
+}
+
 #[derive(Default)]
 pub(super) struct History {
+    statistics: bool,
+    analysis: analysis::Analysis,
+    focus: Option<Focus>,
     pub open: bool,
     pub confirm: Option<ArchiveAction>,
     pub request: Option<ArchiveAction>,
@@ -50,16 +64,30 @@ impl History {
     pub(super) fn invalidate(&mut self) {
         self.date = None;
         self.rows.clear();
+        self.analysis.data = Statistics::default();
     }
 
     fn rebuild(&mut self, report: &Report, today: NaiveDate) {
         self.date = Some(today);
-        let query = self.filters.query.trim().to_lowercase();
-        let pid = query.parse::<u32>().ok();
+        let matches = self.filters.predicate(today);
         self.rows = report.archive.rows(report.events.iter(), today);
         self.total = self.rows.len();
-        self.rows
-            .retain(|event| self.filters.matches(today, event, &query, pid));
+        self.rows.retain(|event| matches(event));
+        match &self.focus {
+            Some(Focus::Application(name, scope)) => {
+                let exact = name.to_lowercase();
+                self.rows
+                    .retain(|e| e.scope == *scope && e.name.to_lowercase() == exact);
+            }
+            Some(Focus::Day(date)) => self
+                .rows
+                .retain(|e| e.trigger.wall_at.date_naive() == *date),
+            None if self.statistics => {
+                self.analysis.data =
+                    Statistics::build(&self.rows, self.filters.period, today, self.analysis.sort);
+            }
+            None => {}
+        }
         self.muted = self.rows.iter().filter(|event| event.origin.muted).count();
     }
 
@@ -69,30 +97,39 @@ impl History {
         t: Theme,
         report: &Report,
         shortcuts: bool,
-    ) -> Option<Arc<Alert>> {
+        issue: Option<&'static str>,
+    ) -> Option<Action> {
         let archive = &report.archive;
         let compact = ui.available_height() < 475.0;
         let gap = if compact { 6.0 } else { 14.0 };
         self.header(ui, t, archive);
         if shortcuts
-            && self.filters.query.is_empty()
+            && (self.focus.is_some() || self.filters.query.is_empty())
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            self.open = false;
+            if self.focus.is_some() {
+                self.focus = None;
+                self.invalidate();
+            } else if self.statistics {
+                self.statistics = false;
+                self.invalidate();
+            } else {
+                self.open = false;
+            }
             ui.ctx().request_repaint();
         }
         ui.add_space(gap);
-        if self.filters.show(ui, t, gap, shortcuts) {
-            self.reset = true;
-            self.invalidate();
-            ui.ctx().request_repaint();
+        if self.focus.is_some() {
+            self.breadcrumb(ui, t);
+        } else if self.filters.show(ui, t, gap, shortcuts) {
+            self.filters_changed(ui);
         }
         let today = Local::now().date_naive();
         if self.date != Some(today) {
             self.rebuild(report, today);
         }
         ui.add_space(gap);
-        if let Some(reason) = archive.error {
+        if let Some(reason) = archive.error.or(issue) {
             let bar = row(ui, 25.0);
             ui.painter().text(
                 bar.left_center(),
@@ -103,12 +140,77 @@ impl History {
             );
         }
         let area = row(ui, (ui.available_height() - 2.0).max(127.0));
+        let selected = if self.statistics && self.focus.is_none() {
+            let filtered = self.filters != Filters::default();
+            match self.analysis.show(ui, t, area, filtered) {
+                Some(analysis::Selection::Open(action)) => Some(action),
+                Some(analysis::Selection::Records(focus)) => {
+                    self.focus = Some(focus);
+                    self.reset = true;
+                    self.invalidate();
+                    ui.ctx().request_discard("查看对应的提醒记录");
+                    None
+                }
+                Some(analysis::Selection::Reset) => {
+                    self.filters = Filters::default();
+                    self.filters_changed(ui);
+                    ui.ctx().request_discard("重置统计筛选");
+                    None
+                }
+                None => None,
+            }
+        } else {
+            self.list(ui, t, area, archive, compact)
+                .map(Action::Snapshot)
+        };
+        self.dialog(ui.ctx(), t);
+        selected
+    }
+
+    fn filters_changed(&mut self, ui: &Ui) {
+        self.reset = true;
+        self.analysis.reset = true;
+        self.invalidate();
+        ui.ctx().request_repaint();
+    }
+
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        t: Theme,
+        area: Rect,
+        archive: &Archive,
+        compact: bool,
+    ) -> Option<Arc<Alert>> {
         panel(ui.painter(), area, t);
         let head = Rect::from_min_size(
             area.min,
             vec2(area.width(), if compact { 38.0 } else { 52.0 }),
         );
-        self.summary(ui, t, head, archive);
+        if let Some(focus) = &self.focus {
+            let label = match focus {
+                Focus::Application(name, scope) => format!("{}  ·  {}", scope.label(), name),
+                Focus::Day(date) => date.format("%Y-%m-%d").to_string(),
+            };
+            let count = ui.painter().text(
+                head.right_center() - vec2(16.0, 0.0),
+                Align2::RIGHT_CENTER,
+                format!("共 {} 条", self.rows.len()),
+                strong(14.0),
+                t.secondary,
+            );
+            clipped_label(
+                ui,
+                t,
+                Rect::from_min_max(
+                    head.min + vec2(16.0, 0.0),
+                    pos2(count.left() - 12.0, head.bottom()),
+                ),
+                label,
+            );
+        } else {
+            self.summary(ui, t, head, archive);
+        }
         let mut body = Rect::from_min_max(
             head.left_bottom() + vec2(1.0, 0.0),
             area.max - vec2(1.0, if compact { 1.0 } else { 38.0 }),
@@ -148,7 +250,8 @@ impl History {
             self.empty(ui, t, body, archive);
         } else {
             let mut table = ui.new_child(egui::UiBuilder::new().max_rect(body));
-            let mut scroll = egui::ScrollArea::vertical().id_salt("archive-log");
+            let mut scroll =
+                egui::ScrollArea::vertical().id_salt(("archive-log", self.focus.is_some()));
             if std::mem::take(&mut self.reset) {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
@@ -177,21 +280,65 @@ impl History {
                     }
                 });
         }
-        self.dialog(ui.ctx(), t);
         selected
     }
 
+    fn breadcrumb(&mut self, ui: &mut Ui, t: Theme) {
+        let bar = row(ui, 36.0);
+        let back = Rect::from_min_size(bar.min, vec2(116.0, bar.height()));
+        if header_button(
+            ui,
+            t,
+            back,
+            "back-to-statistics",
+            icons::ARROW_LEFT,
+            "返回统计",
+            Some(t.accent),
+        )
+        .clicked()
+        {
+            self.focus = None;
+            self.invalidate();
+            ui.ctx().request_discard("返回原排行和筛选");
+        }
+        clipped_label(
+            ui,
+            t,
+            Rect::from_min_max(back.right_top() + vec2(14.0, 0.0), bar.max),
+            self.filters.describe(),
+        );
+    }
+
     fn header(&mut self, ui: &mut Ui, t: Theme, archive: &Archive) {
-        let (top, title) = heading(ui, "提醒历史", Symbol::Page(Page::Alerts), t);
-        if top.right() - title.right() >= 374.0 {
-            let (label, color) = if archive.error.is_some() {
-                ("保存异常", t.amber)
-            } else if archive.saving {
-                ("本地保存", t.green)
-            } else {
-                ("仅本次运行", t.muted)
-            };
-            status_chip(ui.painter(), title, label, None, color);
+        let (top, left) = if ui.available_width() >= 626.0 {
+            let (top, mut title) = heading(ui, "提醒历史", Symbol::Page(Page::Alerts), t);
+            if top.right() - title.right() >= 574.0 {
+                let (label, color) = if archive.error.is_some() {
+                    ("保存异常", t.amber)
+                } else if archive.saving {
+                    ("本地保存", t.green)
+                } else {
+                    ("仅本次运行", t.muted)
+                };
+                title = status_chip(ui.painter(), title, label, None, color);
+            }
+            (top, title.right() + 18.0)
+        } else {
+            let top = row(ui, 40.0);
+            (top, top.left())
+        };
+        let rail = Rect::from_center_size(pos2(left + 84.0, top.center().y), vec2(168.0, 35.0));
+        if filters::tabs(
+            ui,
+            t,
+            rail,
+            "history-view",
+            &mut self.statistics,
+            [(false, "历史记录"), (true, "统计分析")],
+        ) {
+            self.focus = None;
+            self.invalidate();
+            ui.ctx().request_repaint();
         }
         if header_button(
             ui,
@@ -290,14 +437,15 @@ impl History {
             )
         {
             self.filters = Filters::default();
-            self.date = None;
-            self.reset = true;
-            ui.ctx().request_repaint();
+            self.filters_changed(ui);
+            ui.ctx().request_discard("重置记录筛选");
         }
     }
 
     fn empty(&self, ui: &Ui, t: Theme, area: Rect, archive: &Archive) {
-        let (title, hint) = if self.total != 0 {
+        let (title, hint) = if self.focus.is_some() {
+            ("没有匹配的提醒", "记录已清理或已超出所选日期范围")
+        } else if self.total != 0 {
             ("没有匹配的提醒", "请修改搜索内容、日期或筛选条件")
         } else if archive.saving {
             ("暂无提醒历史", "触发提醒后，快照将在本机保留 30 天")
@@ -333,4 +481,21 @@ impl History {
             t.muted,
         );
     }
+}
+
+fn clipped_label(ui: &Ui, t: Theme, area: Rect, text: String) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), strong(14.0), t.fg);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(area.width());
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        area.left_center() - vec2(0.0, galley.size().y / 2.0),
+        galley,
+        t.fg,
+    );
+    ui.interact(
+        area,
+        ui.make_persistent_id(("history-description", &text)),
+        egui::Sense::hover(),
+    )
+    .on_hover_text(text);
 }

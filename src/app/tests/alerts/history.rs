@@ -2,6 +2,8 @@ use super::*;
 use crate::model::alerts::{Archive, Origin};
 use std::{fs, path::Path};
 
+mod statistics;
+
 fn dated(mut e: Alert, age: i64) -> Alert {
     let trigger = chrono::Local::now().fixed_offset() - chrono::Duration::days(age);
     let delta = trigger - e.trigger.wall_at;
@@ -219,6 +221,10 @@ fn explicit_confirmations_save_restore_clear_and_disable_only_the_alert_archive(
     wait_for(&mut w, |a| a.saving && a.finished.len() == 1);
     assert!(w.visible("监控结束").is_some());
     assert_eq!(w.app.alerts.unread(), 0);
+    w.click("统计分析");
+    assert!(w.visible("1 个").is_some());
+    assert!(w.visible("chrome.exe").is_some());
+    w.click("历史记录");
     w.click("今天");
     assert!(w.visible("没有匹配的提醒").is_some());
     w.click("清空历史");
@@ -231,6 +237,10 @@ fn explicit_confirmations_save_restore_clear_and_disable_only_the_alert_archive(
     wait_for(&mut w, |a| a.saving && a.finished.is_empty());
     let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(value["events"], serde_json::json!([]));
+    w.click("重置筛选");
+    w.click("统计分析");
+    assert!(w.visible("暂无提醒数据").is_some());
+    assert!(w.visible("chrome.exe").is_none());
     w.click("已开启保存");
     w.draw(vec![]);
     w.click("关闭并清除");

@@ -1,6 +1,7 @@
 //! 规则和事件只保存检测所需的读数，不依赖进程列表的排序和筛选。
 mod applications;
 mod archive;
+pub mod statistics;
 pub use super::process_group::Scope;
 use super::{
     ProcessKey,

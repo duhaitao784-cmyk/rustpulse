@@ -98,8 +98,16 @@ impl AlertsPage {
     ) -> Option<(Metric, Instant)> {
         let review = if self.history.open {
             let shortcuts = unobscured && !self.modal_open();
-            if let Some(event) = self.history.show(ui, t, &self.report, shortcuts) {
-                self.details = Some(details::Details::new(&event));
+            if let Some(action) = self
+                .history
+                .show(ui, t, &self.report, shortcuts, self.issue)
+            {
+                match action {
+                    history::Action::Snapshot(event) => {
+                        self.details = Some(details::Details::new(&event))
+                    }
+                    history::Action::Rule(name, scope) => self.edit_application(name, scope),
+                }
                 ui.ctx().request_repaint();
             }
             None

@@ -62,6 +62,7 @@ impl History {
         if dialog.inner.1 {
             self.request = Some(choice);
             self.reset = true;
+            self.analysis.reset = true;
         }
         if dialog.inner.0 || dialog.inner.1 || dialog.should_close() {
             self.confirm = None;

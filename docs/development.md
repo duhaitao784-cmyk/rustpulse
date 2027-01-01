@@ -24,7 +24,7 @@ cargo test
 
 Windows 测试会创建专用子进程来验证结束操作、启动及退出时间、父 PID 和兼容模式追踪，不会结束开发者正在运行的应用。在可查询本机 WMI 的环境里，可用 `cargo test lifecycle -- --include-ignored` 额外比对 WMI 和进程句柄的创建时间。网络测试在本机回环地址上使用系统分配的临时端口，核对 TCP 监听、连接两端和 UDP 绑定的所属进程以及关闭后的变化。
 
-`cargo test --locked -- alerts::archive:: app::tests::alerts::history::` 使用临时目录验证提醒历史保存与恢复、容量和日期边界、写入失败、多窗口互斥、清空和关闭，并检查小窗口下的筛选与快照回溯。
+`cargo test --locked -- alerts::archive:: alerts::statistics:: app::tests::alerts::history::` 使用临时目录验证提醒历史保存与恢复、容量和日期边界、写入失败、多窗口互斥、清空和关闭，并检查跨日统计、同名应用分组、排序、日期与峰值回溯、小窗口交互及规则编辑。
 
 `cargo test --release update::` 在临时目录测试便携版替换、启动失败回退和数据保留。需要验证真实的 GitHub 接口及下载时，运行 `cargo test --release live_github_release -- --ignored --nocapture`。该测试仅下载并校验，不安装。
 
@@ -49,7 +49,7 @@ git config --local push.followTags true
 
 推送新的 `vX.Y.Z` 标签后，[GitHub Actions](https://github.com/duhaitao784-cmyk/rustpulse/actions/workflows/release.yml) 自动构建并发布对应版本。仅推送分支不会发布。沿用上面的提交流程即可，无需配置个人令牌。
 
-1. [构建脚本](../tools/build-portable.ps1) 在 Windows 上核对标签、包版本和更新日志，使用锁定的依赖编译 x64 MSVC 发布版。脚本会运行设置、提醒历史、日报和离线更新测试，并检查 EXE 版本和动态运行库依赖。
+1. [构建脚本](../tools/build-portable.ps1) 在 Windows 上核对标签、包版本和更新日志，使用锁定的依赖编译 x64 MSVC 发布版。脚本会运行设置、提醒历史与统计、日报和离线更新测试，并检查 EXE 版本和动态运行库依赖。
 2. [发布任务](../.github/workflows/release.yml) 复核远端标签，使用本次更新日志生成中文说明，向 [Releases](https://github.com/duhaitao784-cmyk/rustpulse/releases) 添加 `rustpulse.exe` 和更新清单 `rustpulse-update.json`，并核对两个附件的 SHA-256。只有这个任务有仓库写权限。首页的[下载链接](https://github.com/duhaitao784-cmyk/rustpulse/releases/latest/download/rustpulse.exe)始终使用相同的附件名。
 
 从 v0.17.0 起，客户端先查看 `/releases/latest` 指向的正式版标签。发现更高版本时，才读取该标签下的更新清单。清单包含 `tag`、`file`、`size`（字节）和 `sha256`，程序自行构造固定版本的附件地址。用户只需下载 EXE，无需保存清单或提供 GitHub 令牌。
@@ -75,6 +75,7 @@ git config --local push.followTags true
 - 提醒在触发时保存规则来源与静音状态。静音事件保留原编号与快照，不进入后台通知批次或共享其回执。界面用累计事件数减去累计静音数来计算未读，历史淘汰不影响计数。
 - 提醒从第一帧超限开始保留峰值，触发和峰值同帧时共享一份 `AlertSnapshot`。快照包含原始采样时刻、本地时间、有效读数、成员数和至多五个成员，不引用整帧。需要组排行时，`Frame::top_members_by_group` 按深度优先序倒序合并候选，每帧每个指标至多计算一次。
 - [提醒归档模型](../src/model/alerts/archive.rs) 按触发日期保留 30 天、最多 5,000 条。检测器直接收录每条结束事件，实时列表仍只保留最近 100 条结束事件。历史页和文件写入共用合并逻辑，按触发时间倒序合入活动事件。清空时记录已触发的最大编号，持续中的旧提醒结束后不会重新入库。
+- [提醒统计](../src/model/alerts/statistics.rs) 与历史筛选共用触发日期范围，按日汇总 CPU 和内存提醒次数。完整名称转小写后用于应用去重，单进程与进程组分别累计。排序使用原始时长，每项峰值保留对应提醒的共享引用，等值时优先选最近触发的一条。
 - [历史线程](../src/monitor/alerts/archive.rs) 与采集线程分离。未开启时阻塞等待指令，开启后按 5 秒间隔合并变化，活动事件每分钟更新，换日清理过期记录。退出时先停止采集，再等待最终保存。检测器锁内仅取出当前记录及共享引用，排序、序列化和读写在锁外完成。
 - [历史文件](../src/monitor/alerts/archive/store.rs) 以 `data\alerts-v1.json` 是否存在判断启动时是否加载，持独立文件锁后校验版本、大小、阈值和快照，复用 [settings.rs](../src/settings.rs) 的原子替换。跳过运行期编号、单调时钟和通知回执，载入时将未结束的提醒标记为「监控结束」。恢复记录不进入检测器计时、通知和未读统计。
 - [src/desktop/win.rs](../src/desktop/win.rs) 在独立线程发送 Windows 后台提醒。[src/settings.rs](../src/settings.rs) 读取、校验和保存提醒规则。单进程字段沿用旧键名，进程组的五个字段以 `group_` 开头。旧配置缺少整组字段时使用默认关闭的组规则。可选的 `applications` 字段是单行 JSON 数组，和全局设置一起校验、原子替换。重复的名称与范围组合、无效名称及越界阈值都会使整份设置无效。
@@ -97,6 +98,7 @@ git config --local push.followTags true
 - [src/model/lifecycle.rs](../src/model/lifecycle.rs) 定义进程实例和时间记录。[src/monitor/lifecycle/](../src/monitor/lifecycle/) 负责快照核对、时间补查和父进程匹配。[src/ui/pages/lifecycle_page.rs](../src/ui/pages/lifecycle_page.rs) 管理追踪列表、搜索和详情导航。
 - [src/ui/pages/alerts_page.rs](../src/ui/pages/alerts_page.rs) 展示最高占用和计时状态，[alerts_page/](../src/ui/pages/alerts_page/) 管理提醒记录、应用内提示及设置弹窗。[应用规则编辑器](../src/ui/pages/alerts_page/editor/applications.rs) 供设置页与进程菜单共用，草稿确认前不改动检测器。
 - [提醒历史](../src/ui/pages/alerts_page/history.rs) 按触发日期、进程名或 PID、指标、范围和静音状态筛选，虚拟滚动只绘制可见行。历史记录与实时记录共用快照窗口。跨会话快照没有 `Instant`，不会定位到本次运行的进程或成员曲线。
+- [统计分析](../src/ui/pages/alerts_page/history/analysis.rs) 仅在打开统计页时汇总同一份筛选结果。历史与活动记录没有变化时复用结果。切换排序只重排已有汇总。[趋势图](../src/ui/pages/alerts_page/history/analysis/chart.rs) 和[应用排行](../src/ui/pages/alerts_page/history/analysis/ranking.rs) 按日期或完整名称与检测范围进一步筛选，返回时保留原有条件。
 - [提醒详情](../src/ui/pages/alerts_page/details.rs) 按本次运行的提醒 ID 更新，使用原始进程实例与采样时刻进入曲线。[复制报告](../src/ui/pages/alerts_page/details/report.rs) 直接读取两份提醒快照，不依赖实时列表、当前规则或曲线缓存。
 - [src/ui/pages/network_page/](../src/ui/pages/network_page/) 负责将连接关联到同一轮采样的进程，处理查询、筛选、排序、连接列表与详情面板。
 - [src/ui/pages/system_page.rs](../src/ui/pages/system_page.rs) 管理配置刷新、设备摘要和运行时间，[details.rs](../src/ui/pages/system_page/details.rs) 绘制硬件和操作系统详情。
