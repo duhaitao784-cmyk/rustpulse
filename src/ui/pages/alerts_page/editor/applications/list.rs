@@ -150,10 +150,15 @@ fn draw(
     let right = rect.right_center() - vec2(8.0, 0.0);
     p.hline(rect.x_range(), rect.bottom(), t.divider());
     process_icon(p, left + vec2(17.0, 0.0), &entry.name, t, Some(31.0));
-    let summary = entry
+    let mut summary = entry
         .limits
         .map(description)
-        .unwrap_or_else(|| "沿用全局阈值  ·  只记录，不通知".to_owned());
+        .unwrap_or_else(|| "沿用全局阈值".to_owned());
+    if entry.muted {
+        summary.push_str("  ·  只记录，不通知");
+    } else if entry.cooldown_minutes > 0 {
+        summary = format!("冷却 {} 分钟  ·  {summary}", entry.cooldown_minutes);
+    }
     let base = left + vec2(42.0, 0.0);
     let end = right.x - 158.0;
     let name_color = if entry.enabled { t.fg } else { t.muted };

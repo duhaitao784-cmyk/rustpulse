@@ -3,7 +3,9 @@ use super::Reading;
 use crate::model::{
     MAX_SAMPLE_GAP, ProcessKey, Sample, Snapshot,
     alerts::{
-        Alert, AlertSnapshot, Effective, Leader, Metric, Notice, Report, Rules, Scope, Status,
+        Alert, AlertSnapshot, Effective, Leader, Metric, Notice, Origin, Report, Rules, Scope,
+        Status,
+        quiet::{Suppression, cooling},
     },
     process_history::Readings,
 };
@@ -48,6 +50,8 @@ impl Streak {
 #[derive(Default)]
 pub(super) struct Detector {
     rules: Rules,
+    /// 只跟踪启用了冷却且已放行过的应用。不同 PID 共用窗口，指标与范围分别计时。
+    notified: HashMap<(String, Scope, Metric), Instant>,
     streaks: HashMap<Track, Streak>,
     log: archive::Log,
     last_id: u64,
@@ -97,6 +101,13 @@ impl Detector {
                 }
             }
         }
+        self.notified.retain(|(name, scope, metric), _| {
+            let old = self.rules.effective(name, *scope).cooldown_minutes;
+            let next = rules.effective(name, *scope);
+            next.cooldown_minutes > 0
+                && old == next.cooldown_minutes
+                && !changed(name, *scope, *metric)
+        });
         self.rules = rules;
         self.dirty = true;
     }
@@ -204,6 +215,43 @@ impl Detector {
         notice
     }
 
+    /// 只在新事件触发时决定一次。静音不占用冷却窗口，抑制也不改变起点。
+    fn trigger_origin(
+        &mut self,
+        target: &Target<'_>,
+        scope: Scope,
+        metric: Metric,
+        snapshot: &Snapshot,
+    ) -> Origin {
+        let mut origin = target.rule.origin;
+        if origin.muted {
+            return origin;
+        }
+        if let Some(snooze) = self
+            .rules
+            .snoozes
+            .find(target.name, scope, snapshot.wall_at.to_utc())
+        {
+            origin.suppress(snooze.reason());
+            return origin;
+        }
+        let minutes = target.rule.cooldown_minutes;
+        if minutes > 0 {
+            let key = (target.name.to_lowercase(), scope, metric);
+            let at = snapshot.sample.at;
+            let elapsed = self
+                .notified
+                .get(&key)
+                .and_then(|last| at.checked_duration_since(*last));
+            if elapsed.is_some_and(|time| cooling(minutes, time)) {
+                origin.suppress(Suppression::Cooldown(minutes));
+            } else {
+                self.notified.insert(key, at);
+            }
+        }
+        origin
+    }
+
     fn scan<'a>(
         &mut self,
         snapshot: &Snapshot,
@@ -297,7 +345,7 @@ impl Detector {
                 } else if duration >= Duration::from_secs(limits.seconds.into()) {
                     self.last_id += 1;
                     self.log.changed = true;
-                    let origin = target.rule.origin;
+                    let origin = self.trigger_origin(&target, scope, metric, snapshot);
                     let notify = self.rules.desktop && !origin.muted;
                     self.muted_count += u64::from(origin.muted);
                     let event = Alert {

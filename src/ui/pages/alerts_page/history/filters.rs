@@ -3,12 +3,33 @@ use crate::{
     model::alerts::{Metric, Scope, statistics::Period},
     ui::components::search_box,
 };
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Notification {
+    #[default]
+    All,
+    Normal,
+    Muted,
+    Cooldown,
+}
+
+impl Notification {
+    fn includes(self, kind: Category) -> bool {
+        match self {
+            Self::All => true,
+            Self::Normal => kind == Category::Normal,
+            Self::Muted => matches!(kind, Category::Manual | Category::Temporary),
+            Self::Cooldown => kind == Category::Cooldown,
+        }
+    }
+}
+
 #[derive(Default, PartialEq, Eq)]
 pub(super) struct Filters {
     pub(super) period: Period,
     metric: Option<Metric>,
     scope: Option<Scope>,
-    muted: Option<bool>,
+    notification: Notification,
     pub(super) query: String,
 }
 
@@ -21,7 +42,7 @@ impl Filters {
             (first..=last).contains(&event.trigger.wall_at.date_naive())
                 && self.metric.is_none_or(|m| m == event.metric)
                 && self.scope.is_none_or(|s| s == event.scope)
-                && self.muted.is_none_or(|m| m == event.origin.muted)
+                && self.notification.includes(event.origin.category())
                 && match pid {
                     Some(number) => event.key.pid == number,
                     None => query.is_empty() || event.name.to_lowercase().contains(&query),
@@ -42,8 +63,11 @@ impl Filters {
         if let Some(scope) = self.scope {
             parts.push(scope.label());
         }
-        if let Some(muted) = self.muted {
-            parts.push(if muted { "静音" } else { "非静音" });
+        match self.notification {
+            Notification::All => {}
+            Notification::Normal => parts.push("正常提醒"),
+            Notification::Muted => parts.push("静音"),
+            Notification::Cooldown => parts.push("冷却抑制"),
         }
         if !self.query.trim().is_empty() {
             parts.push(self.query.trim());
@@ -127,11 +151,12 @@ impl Filters {
             t,
             rail(2),
             "history-muted",
-            &mut self.muted,
+            &mut self.notification,
             [
-                (None, "全部通知"),
-                (Some(false), if compact { "普通" } else { "非静音" }),
-                (Some(true), "静音"),
+                (Notification::All, if compact { "全部" } else { "全部通知" }),
+                (Notification::Normal, "正常"),
+                (Notification::Muted, "静音"),
+                (Notification::Cooldown, "冷却"),
             ],
         );
         changed
@@ -149,7 +174,11 @@ pub(super) fn tabs<T: Copy + Eq, const N: usize>(
     let mut changed = false;
     ui.painter().rect_filled(rail, 9, t.rail);
     let width = (rail.width() - 6.0) / N as f32;
-    let first = if N == 3 { width.max(60.0) } else { width };
+    let first = if choices[0].1.chars().count() >= 4 {
+        width.max(if N == 4 { 72.0 } else { 60.0 })
+    } else {
+        width
+    };
     let rest = (rail.width() - 6.0 - first) / (N - 1) as f32;
     let mut start = 3.0;
     for (i, (choice, label)) in choices.into_iter().enumerate() {

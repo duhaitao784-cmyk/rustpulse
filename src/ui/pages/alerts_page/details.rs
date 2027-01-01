@@ -286,7 +286,7 @@ fn heading(ui: &mut Ui, t: Theme, event: &Alert, state: &str, color: egui::Color
         "{}  ·  PID {}\n{}  ·  {rule}{note}",
         event.name,
         event.key.pid,
-        event.origin.label()
+        event.origin_details()
     ));
 }
 

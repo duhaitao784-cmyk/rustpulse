@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Alert, Metric, RETENTION_DAYS, Scope};
+use super::{Alert, Metric, RETENTION_DAYS, Scope, quiet::Category};
 use chrono::{Days, NaiveDate};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -64,6 +64,7 @@ pub struct Application {
     pub scope: Scope,
     pub counts: Counts,
     pub muted: usize,
+    pub categories: [usize; Category::ALL.len()],
     pub total: Duration,
     pub longest: Duration,
     /// 每项指标只引用峰值最高的原始提醒，点击即可打开对应的快照。
@@ -82,6 +83,7 @@ impl Application {
     fn add(&mut self, event: &Arc<Alert>) {
         self.counts.add(event.metric);
         self.muted += usize::from(event.origin.muted);
+        self.categories[event.origin.category() as usize] += 1;
         // 各次提醒可并行，累计值表示事件时长之和，不推算整机忙碌时间。
         self.total = self.total.saturating_add(event.duration);
         self.longest = self.longest.max(event.duration);
@@ -101,6 +103,7 @@ pub struct Statistics {
     pub counts: Counts,
     pub apps: usize,
     pub muted: usize,
+    pub categories: [usize; Category::ALL.len()],
     pub longest: Duration,
     pub days: Vec<Day>,
     pub ranking: Vec<Application>,
@@ -131,12 +134,14 @@ impl Statistics {
             result.counts.add(event.metric);
             result.longest = result.longest.max(event.duration);
             result.muted += usize::from(event.origin.muted);
+            result.categories[event.origin.category() as usize] += 1;
             let pair = by_name.entry(event.name.to_lowercase()).or_default();
             let app = pair[event.scope as usize].get_or_insert_with(|| Application {
                 name: event.name.clone(),
                 scope: event.scope,
                 counts: Counts::default(),
                 muted: 0,
+                categories: Default::default(),
                 total: Duration::ZERO,
                 longest: Duration::ZERO,
                 peaks: Default::default(),

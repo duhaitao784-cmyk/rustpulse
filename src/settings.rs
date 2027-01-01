@@ -1,7 +1,12 @@
-//! 外观在切换时保存。提醒规则只在「保存并应用」时写入，提醒历史和日报各有独立的保存开关。
+//! 外观在切换时保存。提醒设置可整份写入，也可单独保存快捷静音变更。历史和日报分别控制保存。
 pub(crate) mod appearance;
+#[cfg(test)]
+mod quiet_tests;
 
-use crate::model::alerts::{AppRules, Limits, Rules};
+use crate::model::alerts::{
+    AppRules, Limits, Rules,
+    quiet::{Change, Mode, Snoozes},
+};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -57,12 +62,39 @@ fn parse(text: &str) -> Option<Rules> {
             Rules::default().group
         },
         desktop: fields.get("desktop")?.parse().ok()?,
+        snoozes: match fields.get("snoozes") {
+            Some(value) => {
+                Snoozes::restore(serde_json::from_str(value).ok()?, chrono::Utc::now())?.into()
+            }
+            None => Default::default(),
+        },
         apps: match fields.get("applications") {
             Some(value) => AppRules::new(serde_json::from_str(value).ok()?)?.into(),
             None => Default::default(),
         },
     };
     rules.valid().then_some(rules)
+}
+
+/// 快捷操作基于磁盘中的规则做增量更新，避免把仅本次应用的草稿一起保存。
+pub fn save_quiet(dir: &Path, change: &Change) -> io::Result<()> {
+    let now = chrono::Utc::now();
+    let saved = load(dir)?;
+    if change.mode == Mode::Session
+        && saved
+            .snoozes
+            .find(&change.name, change.scope, now)
+            .is_none()
+    {
+        return Ok(());
+    }
+    let updated = change
+        .apply(&saved, now)
+        .ok_or_else(|| io::Error::other("请先检查已停用的应用规则"))?;
+    if updated != saved {
+        save(dir, &updated)?;
+    }
+    Ok(())
 }
 
 pub fn save(dir: &Path, rules: &Rules) -> io::Result<()> {
@@ -94,6 +126,16 @@ fn store(file: &Path, rules: &Rules) -> io::Result<()> {
     if !rules.apps.entries().is_empty() {
         text.push_str("applications=");
         text.push_str(&serde_json::to_string(rules.apps.entries())?);
+        text.push('\n');
+    }
+    let timed: Vec<_> = rules
+        .snoozes
+        .active(chrono::Utc::now())
+        .filter(|e| e.until.is_some())
+        .collect();
+    if !timed.is_empty() {
+        text.push_str("snoozes=");
+        text.push_str(&serde_json::to_string(&timed)?);
         text.push('\n');
     }
     replace(file, text.as_bytes())
@@ -196,6 +238,7 @@ fn saved_rules_round_trip_replace_and_reject_invalid_or_partial_values() {
         },
         desktop: false,
         apps: Default::default(),
+        snoozes: Default::default(),
     };
     assert_eq!(read(&file).unwrap(), Rules::default());
     assert!(!dir.exists());
@@ -237,6 +280,7 @@ fn app_settings_round_trip_scopes_and_names_without_accepting_partial_or_duplica
     let legacy = fs::read_to_string(&path).unwrap();
     assert!(!legacy.contains("applications="));
     let single = AppRule {
+        cooldown_minutes: 0,
         name: "编译器 = Test.EXE".into(),
         scope: Scope::Single,
         enabled: false,
@@ -244,6 +288,7 @@ fn app_settings_round_trip_scopes_and_names_without_accepting_partial_or_duplica
         muted: false,
     };
     let group = AppRule {
+        cooldown_minutes: 0,
         name: "编译器 = test.exe".into(),
         scope: Scope::Group,
         enabled: true,

@@ -4,10 +4,16 @@ use crate::model::alerts::statistics::Day;
 pub(super) fn legend(ui: &Ui, t: Theme, bar: Rect, totals: Counts) {
     let p = ui.painter();
     let mut at = bar.left_center() + vec2(5.0, 0.0);
-    for (label, color) in [
-        (format!("CPU  {} 次", totals.cpu), t.accent),
-        (format!("内存  {} 次", totals.memory), t.purple),
+    let tight = bar.width() < 210.0 && totals.total() >= 1000;
+    for (resource, value, color) in [
+        ("CPU", totals.cpu, t.accent),
+        ("内存", totals.memory, t.purple),
     ] {
+        let label = if tight {
+            format!("{resource} {value}")
+        } else {
+            format!("{resource}  {value} 次")
+        };
         p.circle_filled(at, 4.0, color);
         let r = p.text(
             at + vec2(10.0, 0.0),
@@ -16,7 +22,7 @@ pub(super) fn legend(ui: &Ui, t: Theme, bar: Rect, totals: Counts) {
             FontId::proportional(12.5),
             t.secondary,
         );
-        at = r.right_center() + vec2(22.0, 0.0);
+        at = r.right_center() + vec2(if tight { 15.0 } else { 22.0 }, 0.0);
     }
     if bar.right() - at.x > 180.0 {
         p.text(

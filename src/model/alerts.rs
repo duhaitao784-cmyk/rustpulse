@@ -1,6 +1,7 @@
 //! 规则和事件只保存检测所需的读数，不依赖进程列表的排序和筛选。
 mod applications;
 mod archive;
+pub mod quiet;
 pub mod statistics;
 pub use super::process_group::Scope;
 use super::{
@@ -22,6 +23,7 @@ pub struct Rules {
     pub group: Limits,
     pub desktop: bool,
     pub apps: Arc<AppRules>,
+    pub snoozes: Arc<quiet::Snoozes>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -53,6 +55,7 @@ impl Default for Rules {
             },
             desktop: true,
             apps: Default::default(),
+            snoozes: Default::default(),
         }
     }
 }
@@ -213,6 +216,17 @@ impl Alert {
             ""
         };
         format!("{prefix}{} 持续高占用", self.metric.label())
+    }
+
+    pub fn origin_details(&self) -> String {
+        let label = self.origin.label();
+        match self.origin.quiet {
+            Some(reason) => format!(
+                "{label}  ·  {}",
+                reason.description(self.trigger.wall_at.offset())
+            ),
+            None => label.to_owned(),
+        }
     }
 
     pub fn identity(&self) -> String {

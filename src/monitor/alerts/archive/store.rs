@@ -148,6 +148,7 @@ fn valid(event: &Alert) -> bool {
     event.key.pid != 0
         && event.key.started.is_some()
         && name(&event.name)
+        && event.origin.valid_at(event.trigger.wall_at)
         && (1.0..=max).contains(&event.limit)
         && event.limit.fract() == 0.0
         && Limits::SECONDS_RANGE.contains(&event.seconds)

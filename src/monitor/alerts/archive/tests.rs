@@ -68,6 +68,7 @@ fn old_group_restores_muted_peaks_and_stops_at_last_sample_without_affecting_reu
     let limits = rules.single;
     rules.single = rules.group;
     rules.apps = AppRules::new(vec![AppRule {
+        cooldown_minutes: 0,
         name: "Worker-1.exe".into(),
         scope: Scope::Group,
         enabled: true,
@@ -456,4 +457,74 @@ fn oversized_archive_and_unwritable_directory_leave_the_previous_files_intact() 
     let r = blocked.detector.lock().unwrap().take_report().unwrap();
     assert!(!r.archive.saving && r.archive.error.is_some() && !r.archive.busy);
     assert_eq!(fs::metadata(&path).unwrap().len(), bytes);
+}
+
+#[test]
+fn suppression_reasons_survive_restore_and_invalid_state_keeps_original_file() {
+    use crate::model::alerts::quiet::{Category, Suppression};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alerts-v1.json");
+    let event = sample_event();
+    let end = event.trigger.wall_at.to_utc() + Duration::from_secs(30);
+    let mut rows = vec![event.clone(); 5];
+    rows[1].origin.muted = true;
+    rows[2].origin.suppress(Suppression::Session);
+    rows[3].origin.suppress(Suppression::Until(end));
+    rows[4].origin.suppress(Suppression::Cooldown(12));
+    let mut saved = serde_json::json!({"version":1,"events":rows});
+    for index in 0..=1 {
+        assert!(saved["events"][index]["origin"].get("quiet").is_none());
+    }
+    fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let s = start(dir.path());
+    let report = s.detector.lock().unwrap().take_report().unwrap();
+    assert!(report.archive.error.is_none() && report.archive.saving);
+    assert_eq!(
+        report
+            .archive
+            .finished
+            .iter()
+            .map(|e| e.origin.category())
+            .collect::<Vec<_>>(),
+        [
+            Category::Normal,
+            Category::Manual,
+            Category::Temporary,
+            Category::Temporary,
+            Category::Cooldown
+        ]
+    );
+    assert_eq!(
+        report.archive.finished[3].origin.quiet,
+        Some(Suppression::Until(end))
+    );
+    assert_eq!((report.last_id, report.muted_count), (0, 0));
+    drop(s);
+    for reason in [
+        serde_json::json!({"cooldown":0}),
+        serde_json::json!({"cooldown":1441}),
+        serde_json::json!({"until":event.trigger.wall_at}),
+        serde_json::json!("invalid"),
+    ] {
+        saved["events"][4]["origin"]["quiet"] = reason;
+        let data = serde_json::to_vec(&saved).unwrap();
+        fs::write(&path, &data).unwrap();
+        let worker = start(dir.path());
+        assert!(worker.detector.lock().unwrap().log.archive.error.is_some());
+        drop(worker);
+        assert_eq!(fs::read(&path).unwrap(), data);
+    }
+    saved["events"][4]["origin"]["quiet"] = serde_json::json!("session");
+    saved["events"][4]["origin"]["muted"] = serde_json::json!(false);
+    fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(
+        start(dir.path())
+            .detector
+            .lock()
+            .unwrap()
+            .log
+            .archive
+            .error
+            .is_some()
+    );
 }

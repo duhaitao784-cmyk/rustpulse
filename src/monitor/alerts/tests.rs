@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 mod applications;
 mod group;
+mod quiet;
 mod snapshots;
 
 pub(super) fn process(id: u32, cpu: f32, mib: u64) -> Process {

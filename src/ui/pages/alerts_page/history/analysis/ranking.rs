@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::alerts::AppRule;
+use crate::model::alerts::quiet::Category;
 use egui::{Color32, Painter};
 use std::time::Duration;
 
@@ -85,7 +86,7 @@ impl Analysis {
     }
 }
 
-const COLS: [f32; 7] = [583.0, 506.0, 412.0, 300.0, 207.0, 119.0, 40.0];
+const COLS: [f32; 7] = [613.0, 536.0, 442.0, 330.0, 237.0, 149.0, 55.0];
 
 struct Line<'a> {
     rect: Rect,
@@ -102,17 +103,20 @@ impl Line<'_> {
         let rect = self.rect;
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
         let mut main = rect;
-        main.max.x -= 74.0;
+        main.max.x -= 104.0;
         let key = (&app.name, app.scope);
         let response = action(ui, main, ("stats-app", key));
         if response.hovered() || response.has_focus() {
             p.rect_filled(rect, 6, t.surface);
         }
         let open = response.clicked();
+        let quiet = response.secondary_clicked();
         response.on_hover_text(format!(
-            "{}  ·  {}  ·  静音 {} 次\nCPU {} 次    内存 {} 次\n累计 {}    最长 {}\n累计时长包含同时发生的提醒。点击查看对应记录。",
+            "{}  ·  {}  ·  静音与冷却 {} 次\nCPU {} 次    内存 {} 次\n累计 {}    最长 {}\n正常 {}    主动静音 {}    限时静音 {}    冷却 {}\n点击查看对应记录，右键设置静音。",
             app.name,app.scope.label(),app.muted,app.counts.cpu,app.counts.memory,
-            duration_label(app.total), duration_label(app.longest)
+            duration_label(app.total), duration_label(app.longest),
+            app.categories[Category::Normal as usize], app.categories[Category::Manual as usize],
+            app.categories[Category::Temporary as usize], app.categories[Category::Cooldown as usize]
         ));
         let y = rect.center().y - if self.wide { 0.0 } else { 12.0 };
         let x = rect.left();
@@ -145,7 +149,7 @@ impl Line<'_> {
             Some(if self.wide { 31.0 } else { 24.0 }),
         );
         let start = x + if self.wide { 86.0 } else { 72.0 };
-        let scope_x = r - if self.wide { COLS[0] } else { 179.0 };
+        let scope_x = r - if self.wide { COLS[0] } else { 209.0 };
         let name_w = (scope_x - start - 43.0).max(1.0);
         let mut name =
             egui::text::LayoutJob::simple_singleline(app.name.to_string(), strong(14.0), t.fg);
@@ -177,7 +181,7 @@ impl Line<'_> {
             strong(11.5),
             ink,
         );
-        let count_x = r - if self.wide { COLS[1] } else { 107.0 };
+        let count_x = r - if self.wide { COLS[1] } else { 137.0 };
         p.text(
             pos2(count_x, y),
             Align2::CENTER_CENTER,
@@ -187,7 +191,7 @@ impl Line<'_> {
         );
         let peak = self.values(ui, &p, t);
         p.hline(x + 12.0..=r - 12.0, rect.bottom(), t.divider());
-        let button = Rect::from_center_size(pos2(r - COLS[6], y), vec2(62.0, 27.0));
+        let button = Rect::from_center_size(pos2(r - 40.0, y), vec2(62.0, 27.0));
         let allowed = AppRule::valid_name(&app.name);
         let id = ("stats-rule", key);
         let click = if allowed {
@@ -218,7 +222,15 @@ impl Line<'_> {
             strong(13.0),
             ink,
         );
-        if allowed && click.clicked() {
+        let mute = Rect::from_center_size(pos2(r - 87.0, y), vec2(30.0, 26.0));
+        if crate::ui::pages::alerts_page::quiet::shortcut(ui, t, mute, key, &app.name, app.scope)
+            || (allowed && quiet)
+        {
+            Some(Selection::Open(Action::Quiet(
+                app.name.to_string(),
+                app.scope,
+            )))
+        } else if allowed && click.clicked() {
             Some(Selection::Open(Action::Rule(
                 app.name.to_string(),
                 app.scope,

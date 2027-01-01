@@ -99,6 +99,7 @@ fn same_name_merges_instances_but_separates_scopes_metrics_and_peak_sources() {
     cpu.key.pid = 123;
     cpu.metric = Metric::Cpu;
     cpu.origin = Origin {
+        quiet: None,
         custom: true,
         muted: true,
     };
@@ -221,4 +222,107 @@ fn full_history_and_empty_results_leave_no_stale_counts_or_missing_days() {
         (7, 0, 0, 0)
     );
     assert!(empty.days.iter().all(|day| day.counts == Counts::default()));
+}
+
+#[test]
+fn preview_replays_eligible_rows_chronologically_and_never_infers_new_threshold_events() {
+    use crate::model::alerts::{
+        Archive, Report,
+        quiet::{Preview, Suppression},
+    };
+    let event = |when: &str| sample("Editor.EXE", when, 7);
+    let mut active = event("2027-01-01T00:02:00+08:00");
+    active.status = Status::Active;
+    active.id = 3;
+    active.key.pid = 22;
+    active.origin.suppress(Suppression::Cooldown(15));
+    let mut group = event("2027-01-01T00:02:00+08:00");
+    group.scope = Scope::Group;
+    let mut manual = event("2027-01-01T00:10:00+08:00");
+    manual.origin.muted = true;
+    let mut session = event("2027-01-01T00:30:00+08:00");
+    session.origin.suppress(Suppression::Session);
+    let mut cpu = event("2027-01-01T00:03:00+08:00");
+    cpu.metric = Metric::Cpu;
+    let report = Report {
+        archive: Archive {
+            saving: true,
+            finished: Arc::new(
+                [
+                    event("2026-12-31T23:58:00+08:00"),
+                    manual,
+                    session,
+                    group,
+                    cpu,
+                    sample("editor.exe", "2027-01-01T00:08:00+08:00", 5),
+                    sample("other-editor.exe", "2027-01-01T00:10:00+08:00", 5),
+                    event("2026-12-25T23:59:59+08:00"),
+                    event("2026-12-26T00:00:00+08:00"),
+                    event("2027-01-02T00:00:00+08:00"),
+                ]
+                .into_iter()
+                .map(Arc::new)
+                .collect(),
+            ),
+            ..Default::default()
+        },
+        events: vec![active, event("2027-01-01T00:00:00+08:00")],
+        ..Default::default()
+    };
+    let preview =
+        |name: &str, scope, minutes| Preview::simulate(&report, name, scope, minutes, today());
+    assert_eq!(
+        preview("eDItor.exe", Scope::Single, 10),
+        Preview {
+            eligible: 5,
+            kept: 4,
+            excluded: 2
+        }
+    );
+    assert_eq!(preview("editor.exe", Scope::Single, 11).kept, 3);
+    assert_eq!(preview("editor.exe", Scope::Single, 0).kept, 5);
+    assert_eq!(preview("editor.exe", Scope::Group, 10).kept, 1);
+    assert_eq!(preview("editor", Scope::Single, 10), Preview::default());
+    assert_eq!(report.archive.finished.len(), 10);
+    assert_eq!(
+        report.events[0].origin.quiet,
+        Some(Suppression::Cooldown(15))
+    );
+}
+
+#[test]
+fn complete_notification_breakdown_matches_the_filtered_total_and_each_application() {
+    use crate::model::alerts::quiet::Suppression;
+    let mut records = Vec::new();
+    for i in 0..MAX_ARCHIVED {
+        let mut e = sample(
+            if i % 3 == 0 {
+                "单独.exe"
+            } else {
+                "编辑.exe"
+            },
+            "2027-01-01T10:00:00+08:00",
+            6,
+        );
+        match i % 4 {
+            1 => e.origin.muted = true,
+            2 => e.origin.suppress(Suppression::Until(
+                (e.trigger.wall_at + Duration::from_secs(30)).to_utc(),
+            )),
+            3 => e.origin.suppress(Suppression::Cooldown(60)),
+            _ => {}
+        }
+        records.push(Arc::new(e));
+    }
+    let results = Statistics::build(&records, Period::Week, today(), Sort::Count);
+    assert_eq!(results.categories, [1250; 4]);
+    assert_eq!(results.muted, 3750);
+    for app in &results.ranking {
+        assert_eq!(app.categories.iter().sum::<usize>(), app.counts.total());
+        assert_eq!(app.categories[1..].iter().sum::<usize>(), app.muted);
+    }
+    assert_eq!(
+        Statistics::build(&[], Period::Week, today(), Sort::Count).categories,
+        [0; 4]
+    );
 }

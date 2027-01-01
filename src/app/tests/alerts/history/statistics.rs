@@ -7,6 +7,7 @@ fn open(size: Vec2) -> Window {
     let mut high = dated(group.clone(), 2);
     high.name = "CHROME.EXE".into();
     high.origin = Origin {
+        quiet: None,
         custom: true,
         muted: true,
     };

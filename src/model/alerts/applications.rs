@@ -1,5 +1,8 @@
 //! 按范围和完整进程名匹配。保存原拼写用于界面，查找时统一转为小写。
-use super::{Limits, Metric, Rules, Scope};
+use super::{
+    Limits, Metric, Rules, Scope,
+    quiet::{MAX_MINUTES, Suppression},
+};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -8,9 +11,15 @@ pub struct AppRule {
     pub name: String,
     pub scope: Scope,
     pub enabled: bool,
-    /// 仅静音时不复制阈值，后续全局设置变更会自动生效。
+    /// 仅静音或仅冷却时沿用对应范围的全局阈值。
     pub limits: Option<Limits>,
+    #[serde(default, skip_serializing_if = "unlimited")]
+    pub cooldown_minutes: u16,
     pub muted: bool,
+}
+
+fn unlimited(minutes: &u16) -> bool {
+    *minutes == 0
 }
 
 impl AppRule {
@@ -36,9 +45,12 @@ impl AppRules {
         let mut by_name = HashMap::with_capacity(entries.len());
         for (index, entry) in entries.iter().enumerate() {
             if !AppRule::valid_name(&entry.name)
+                || entry.cooldown_minutes > MAX_MINUTES
                 || !entry
                     .limits
-                    .map_or(entry.muted, |l| l.valid() && l.enabled())
+                    .map_or(entry.muted || entry.cooldown_minutes > 0, |l| {
+                        l.valid() && l.enabled()
+                    })
                 || by_name
                     .insert((entry.scope, entry.name.to_lowercase()), index)
                     .is_some()
@@ -71,11 +83,21 @@ impl AppRules {
 #[serde(deny_unknown_fields)]
 pub struct Origin {
     pub custom: bool,
+    /// 所有不通知的记录均为 true，旧版只有主动静音，没有附加原因。
     pub muted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<Suppression>,
 }
 
 impl Origin {
     pub fn label(self) -> &'static str {
+        match (self.custom, self.quiet) {
+            (true, Some(Suppression::Cooldown(_))) => return "应用规则 · 冷却",
+            (false, Some(Suppression::Cooldown(_))) => return "全局规则 · 冷却",
+            (true, Some(_)) => return "应用规则 · 限时静音",
+            (false, Some(_)) => return "全局规则 · 限时静音",
+            _ => {}
+        }
         match (self.custom, self.muted) {
             (true, true) => "应用规则 · 静音",
             (true, false) => "应用规则",
@@ -89,6 +111,7 @@ impl Origin {
 pub struct Effective {
     pub limits: Limits,
     pub origin: Origin,
+    pub cooldown_minutes: u16,
 }
 
 impl Rules {
@@ -97,8 +120,10 @@ impl Rules {
         let limits = active.and_then(|rule| rule.limits);
         Effective {
             limits: limits.unwrap_or_else(|| self.limits(scope)),
+            cooldown_minutes: active.map_or(0, |rule| rule.cooldown_minutes),
             origin: Origin {
                 custom: limits.is_some(),
+                quiet: None,
                 muted: active.is_some_and(|rule| rule.muted),
             },
         }

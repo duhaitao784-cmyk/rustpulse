@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 mod applications;
 mod history;
+mod quiet;
 mod snapshots;
 
 fn memory_event(w: &mut Window) -> Alert {

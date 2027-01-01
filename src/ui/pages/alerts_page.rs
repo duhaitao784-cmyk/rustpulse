@@ -1,6 +1,7 @@
 mod details;
 mod editor;
 mod history;
+mod quiet;
 mod records;
 mod toast;
 
@@ -27,6 +28,8 @@ pub struct AlertsPage {
     seen: u64,
     seen_id: u64,
     toast: Option<toast::Toast>,
+    quick: Option<quiet::Dialog>,
+    feedback: Option<(String, Instant)>,
     editor: Option<Editor>,
     details: Option<details::Details>,
     replay: Option<ReplayRequest>,
@@ -66,7 +69,10 @@ impl AlertsPage {
     }
 
     pub fn modal_open(&self) -> bool {
-        self.editor.is_some() || self.details.is_some() || self.history.confirm.is_some()
+        self.editor.is_some()
+            || self.details.is_some()
+            || self.history.confirm.is_some()
+            || self.quick.is_some()
     }
 
     pub fn take_replay(&mut self) -> Option<ReplayRequest> {
@@ -107,6 +113,9 @@ impl AlertsPage {
                         self.details = Some(details::Details::new(&event))
                     }
                     history::Action::Rule(name, scope) => self.edit_application(name, scope),
+                    history::Action::Quiet(name, scope) => {
+                        self.quick = Some(quiet::Dialog::Application(name, scope))
+                    }
                 }
                 ui.ctx().request_repaint();
             }
@@ -133,16 +142,21 @@ impl AlertsPage {
     ) -> Option<(Metric, Instant)> {
         let wide = ui.available_width() >= 738.0;
         let small = ui.available_height() < if wide { 420.0 } else { 610.0 };
-        let gap = if small { 6.0 } else { 18.0 };
         let (top, title) = page_title(ui, Page::Alerts, t);
         self.header(ui, t, top, title);
-        if let Some(message) = self
+        let warning = self
             .report
             .error
             .or(self.issue)
-            .or(self.report.archive.error)
-        {
-            let info = row(ui, 31.0);
+            .or(self.report.archive.error);
+        // 小窗口提示保存失败时，也要为一整条记录和底部的静音管理入口留出空间。
+        let (height, gap) = match (small, warning.is_some()) {
+            (true, true) => (35.0, 4.0),
+            (true, false) => (40.0, 6.0),
+            (false, _) => (157.0, 18.0),
+        };
+        if let Some(message) = warning {
+            let info = row(ui, if small { 23.0 } else { 31.0 });
             ui.painter().text(
                 info.left_center(),
                 Align2::LEFT_CENTER,
@@ -152,7 +166,6 @@ impl AlertsPage {
             );
         }
         ui.add_space(gap);
-        let height = if small { 40.0 } else { 157.0 };
         let (cpu, memory) = if wide && !small {
             let both = row(ui, height);
             let mid = both.center().x;
@@ -162,7 +175,7 @@ impl AlertsPage {
             )
         } else {
             let cpu = row(ui, height);
-            ui.add_space(if small { 6.0 } else { 8.0 });
+            ui.add_space(if small { gap } else { 8.0 });
             (cpu, row(ui, height))
         };
         for (area, metric) in [(cpu, Metric::Cpu), (memory, Metric::Memory)] {
@@ -312,7 +325,17 @@ impl AlertsPage {
         let effective = leader.map(|l| self.report.rules.effective(&l.name, self.scope));
         let rules =
             effective.map_or_else(|| self.report.rules.limits(self.scope), |rule| rule.limits);
-        let origin = effective.map(|rule| rule.origin).unwrap_or_default();
+        let mut origin = effective.map(|rule| rule.origin).unwrap_or_default();
+        if !origin.muted
+            && let Some(leader) = leader
+            && let Some(snooze) =
+                self.report
+                    .rules
+                    .snoozes
+                    .find(&leader.name, self.scope, chrono::Utc::now())
+        {
+            origin.suppress(snooze.reason());
+        }
         let limit = metric.limit(rules);
         let waiting = limit.is_none() && self.report.rules.has_custom_metric(self.scope, metric);
         let (glyph, color) = style(metric, t);

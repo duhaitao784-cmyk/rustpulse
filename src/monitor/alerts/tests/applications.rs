@@ -4,6 +4,7 @@ use group::child;
 
 fn app(name: &str, scope: Scope, limits: Option<Limits>) -> AppRule {
     AppRule {
+        cooldown_minutes: 0,
         name: name.into(),
         scope,
         enabled: true,

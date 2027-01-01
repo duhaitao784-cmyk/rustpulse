@@ -18,6 +18,7 @@ pub(super) struct Editor {
     group: Draft,
     desktop: bool,
     apps: Arc<AppRules>,
+    snoozes: Arc<crate::model::alerts::quiet::Snoozes>,
     managing: bool,
     muted_only: bool,
     removing: Option<usize>,
@@ -48,7 +49,7 @@ impl AlertsPage {
             ui.set_width((bounds.width() - 76.0).min(545.0));
             ui.spacing_mut().item_spacing.y = 0.0;
             if editor.form.is_some() {
-                return editor.edit_app(ui, t, compact);
+                return editor.edit_app(ui, t, compact, &self.report);
             }
             let head = row(ui, 31.0);
             icon(
@@ -144,6 +145,10 @@ impl AlertsPage {
             apply_buttons(ui, t, footer, settings.is_ok())
         });
         if dialog.should_close() || matches!(dialog.inner, Some(Choice::Cancel)) {
+            if editor.form.as_mut().is_some_and(Form::cancel_cooldown) {
+                ctx.request_repaint();
+                return None;
+            }
             if editor.form.as_ref().is_some_and(|f| !f.quick) {
                 editor.form = None;
             } else {
@@ -175,6 +180,7 @@ impl Editor {
             group: Draft::new(rules.group),
             desktop: rules.desktop,
             apps: rules.apps,
+            snoozes: rules.snoozes,
             managing: false,
             muted_only: false,
             removing: None,
@@ -189,6 +195,7 @@ impl Editor {
             group: self.group.values().map_err(|e| (Scope::Group, e))?,
             desktop: self.desktop,
             apps: self.apps.clone(),
+            snoozes: self.snoozes.clone(),
         })
     }
 
@@ -488,7 +495,7 @@ fn apply_buttons(ui: &mut Ui, t: Theme, footer: Rect, enabled: bool) -> Option<C
     (enabled && (once || remember)).then_some(Choice::Apply(remember))
 }
 
-fn button(ui: &Ui, t: Theme, rect: Rect, label: &str, primary: bool) -> egui::Response {
+pub(super) fn button(ui: &Ui, t: Theme, rect: Rect, label: &str, primary: bool) -> egui::Response {
     let click = action(ui, rect, ("rules-button", label));
     let bg = if !ui.is_enabled() {
         t.rail

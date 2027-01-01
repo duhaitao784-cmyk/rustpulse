@@ -26,6 +26,8 @@ Windows 测试会创建专用子进程来验证结束操作、启动及退出时
 
 `cargo test --locked -- alerts::archive:: alerts::statistics:: app::tests::alerts::history::` 使用临时目录验证提醒历史保存与恢复、容量和日期边界、写入失败、多窗口互斥、清空和关闭，并检查跨日统计、同名应用分组、排序、日期与峰值回溯、小窗口交互及规则编辑。
 
+`cargo test --locked -- monitor::alerts::tests::quiet:: settings::quiet_tests:: app::tests::alerts::quiet::` 检查同名应用跨 PID 冷却、限时静音到期、静音重叠、配置兼容、失败提示和各入口的交互。用上面的统计与归档测试一并覆盖预览、分类与旧记录回读。
+
 `cargo test --release update::` 在临时目录测试便携版替换、启动失败回退和数据保留。需要验证真实的 GitHub 接口及下载时，运行 `cargo test --release live_github_release -- --ignored --nocapture`。该测试仅下载并校验，不安装。
 
 在仓库根目录运行 `cargo build --release --locked` 构建发布版。Windows MSVC 目标通过 [Cargo 配置](../.cargo/config.toml) 启用 `+crt-static`。只需分发 `target\release\rustpulse.exe`，双击即可打开窗口，发布版不会额外弹出控制台。
@@ -49,7 +51,7 @@ git config --local push.followTags true
 
 推送新的 `vX.Y.Z` 标签后，[GitHub Actions](https://github.com/duhaitao784-cmyk/rustpulse/actions/workflows/release.yml) 自动构建并发布对应版本。仅推送分支不会发布。沿用上面的提交流程即可，无需配置个人令牌。
 
-1. [构建脚本](../tools/build-portable.ps1) 在 Windows 上核对标签、包版本和更新日志，使用锁定的依赖编译 x64 MSVC 发布版。脚本会运行设置、提醒历史与统计、日报和离线更新测试，并检查 EXE 版本和动态运行库依赖。
+1. [构建脚本](../tools/build-portable.ps1) 在 Windows 上核对标签、包版本和更新日志，使用锁定的依赖编译 x64 MSVC 发布版。脚本会运行设置、提醒降噪、提醒历史与统计、日报和离线更新测试，并检查 EXE 版本和动态运行库依赖。
 2. [发布任务](../.github/workflows/release.yml) 复核远端标签，使用本次更新日志生成中文说明，向 [Releases](https://github.com/duhaitao784-cmyk/rustpulse/releases) 添加 `rustpulse.exe` 和更新清单 `rustpulse-update.json`，并核对两个附件的 SHA-256。只有这个任务有仓库写权限。首页的[下载链接](https://github.com/duhaitao784-cmyk/rustpulse/releases/latest/download/rustpulse.exe)始终使用相同的附件名。
 
 从 v0.17.0 起，客户端先查看 `/releases/latest` 指向的正式版标签。发现更高版本时，才读取该标签下的更新清单。清单包含 `tag`、`file`、`size`（字节）和 `sha256`，程序自行构造固定版本的附件地址。用户只需下载 EXE，无需保存清单或提供 GitHub 令牌。
@@ -71,14 +73,16 @@ git config --local push.followTags true
 - [src/model/process_history.rs](../src/model/process_history.rs) 按 PID 和完整启动时间查找单进程读数。每帧按已断环的进程树迭代生成深度优先序号，子树起点与成员数确定当时的成员范围。仅为当帧有后代且能核实身份的进程额外保存子树合计。相邻帧复用未变化的名称和身份，旧帧可独立释放。与整机曲线共用采样时间、暂停补齐和 10 分钟淘汰规则。
 - [summary.rs](../src/model/process_history/summary.rs) 汇总单个实例的有效读数，按连续采样的实际间隔估算读写总量。[resources.rs](../src/ui/pages/lifecycle_page/resources.rs) 为当前查看的追踪记录缓存摘要，身份或缓存边界变化时重新计算。
 - [src/model/alerts.rs](../src/model/alerts.rs) 定义两套阈值与提醒记录。[src/monitor/alerts.rs](../src/monitor/alerts.rs) 在合并采样之前，按进程实例、检测范围和资源分别计时。[groups.rs](../src/monitor/alerts/groups.rs) 复用历史帧中的子树合计与深度优先序，按指标排除重复的嵌套提醒。
-- [应用规则](../src/model/alerts/applications.rs) 按检测范围与小写完整进程名建立索引，进程组以组根名称查询。检测器和界面共享只读索引。自定义阈值覆盖对应范围的整套全局阈值，仅静音条目动态沿用全局阈值。更新设置时，逐个实例比较每项生效阈值和持续时间，只结束受影响的计时。
-- 提醒在触发时保存规则来源与静音状态。静音事件保留原编号与快照，不进入后台通知批次或共享其回执。界面用累计事件数减去累计静音数来计算未读，历史淘汰不影响计数。
+- [应用规则](../src/model/alerts/applications.rs) 按检测范围与小写完整进程名建立索引，进程组以组根名称查询。检测器和界面共享只读索引。自定义阈值覆盖对应范围的整套全局阈值，仅静音和仅冷却条目动态沿用全局阈值。更新设置时，逐个实例比较每项生效阈值和持续时间，只结束受影响的计时。
+- [通知降噪](../src/model/alerts/quiet.rs) 在触发时依次判断主动静音、限时静音、冷却，保留原编号与快照。被抑制的事件不进入后台通知批次，不共享通知回执。界面从累计事件数中扣除累计抑制数后计算未读。旧记录没有 `origin.quiet` 时按 `origin.muted` 区分主动静音与正常提醒。
+- 检测器按小写进程名、范围和指标保存上次放行时的 `Instant`，只跟踪启用了冷却的应用。静音和冷却期间的新事件不更新起点。预览按近 7 个自然日的留存记录从早到晚重放，排除主动与限时静音，使用触发时间戳和同一冷却边界。预览不访问实时冷却计时器。
 - 提醒从第一帧超限开始保留峰值，触发和峰值同帧时共享一份 `AlertSnapshot`。快照包含原始采样时刻、本地时间、有效读数、成员数和至多五个成员，不引用整帧。需要组排行时，`Frame::top_members_by_group` 按深度优先序倒序合并候选，每帧每个指标至多计算一次。
 - [提醒归档模型](../src/model/alerts/archive.rs) 按触发日期保留 30 天、最多 5,000 条。检测器直接收录每条结束事件，实时列表仍只保留最近 100 条结束事件。历史页和文件写入共用合并逻辑，按触发时间倒序合入活动事件。清空时记录已触发的最大编号，持续中的旧提醒结束后不会重新入库。
 - [提醒统计](../src/model/alerts/statistics.rs) 与历史筛选共用触发日期范围，按日汇总 CPU 和内存提醒次数。完整名称转小写后用于应用去重，单进程与进程组分别累计。排序使用原始时长，每项峰值保留对应提醒的共享引用，等值时优先选最近触发的一条。
 - [历史线程](../src/monitor/alerts/archive.rs) 与采集线程分离。未开启时阻塞等待指令，开启后按 5 秒间隔合并变化，活动事件每分钟更新，换日清理过期记录。退出时先停止采集，再等待最终保存。检测器锁内仅取出当前记录及共享引用，排序、序列化和读写在锁外完成。
 - [历史文件](../src/monitor/alerts/archive/store.rs) 以 `data\alerts-v1.json` 是否存在判断启动时是否加载，持独立文件锁后校验版本、大小、阈值和快照，复用 [settings.rs](../src/settings.rs) 的原子替换。跳过运行期编号、单调时钟和通知回执，载入时将未结束的提醒标记为「监控结束」。恢复记录不进入检测器计时、通知和未读统计。
 - [src/desktop/win.rs](../src/desktop/win.rs) 在独立线程发送 Windows 后台提醒。[src/settings.rs](../src/settings.rs) 读取、校验和保存提醒规则。单进程字段沿用旧键名，进程组的五个字段以 `group_` 开头。旧配置缺少整组字段时使用默认关闭的组规则。可选的 `applications` 字段是单行 JSON 数组，和全局设置一起校验、原子替换。重复的名称与范围组合、无效名称及越界阈值都会使整份设置无效。
+- 应用规则的 `cooldown_minutes` 默认为 0，上限为 1440。可选的 `snoozes` 数组按名称和范围保存 UTC 截止时间。加载和写入时排除已到期的条目，静音至退出的条目只在内存中存在。快捷操作用 `save_quiet` 重新读取已保存的设置，只合并所选条目，避免写入本次临时应用的其他阈值。
 - [src/monitor/](../src/monitor/) 负责后台线程、进程枚举、速率计算和采样交付。窗口来不及刷新时，后台仅保留一份完整快照和最近 10 分钟的性能记录。
 - [src/model/network.rs](../src/model/network.rs) 定义网络连接和状态。[src/monitor/network/win.rs](../src/monitor/network/win.rs) 读取 Windows 的 IPv4、IPv6 连接表和所属 PID。
 - [src/model/system.rs](../src/model/system.rs) 定义设备配置。[src/monitor/system.rs](../src/monitor/system.rs) 按需采集系统信息，[Windows 实现](../src/monitor/system/win.rs) 补充系统版本、内存、DXGI 显卡和系统盘信息。
@@ -97,7 +101,8 @@ git config --local push.followTags true
 - [src/model/daily.rs](../src/model/daily.rs) 定义每日汇总和排序规则。[src/monitor/daily.rs](../src/monitor/daily.rs) 负责采样间隔和切日，[bucket.rs](../src/monitor/daily/bucket.rs) 累计进程与同名程序的消耗，[store.rs](../src/monitor/daily/store.rs) 管理可选的本机日报。[src/ui/pages/daily_page.rs](../src/ui/pages/daily_page.rs) 管理双榜、搜索与详情。
 - [src/model/lifecycle.rs](../src/model/lifecycle.rs) 定义进程实例和时间记录。[src/monitor/lifecycle/](../src/monitor/lifecycle/) 负责快照核对、时间补查和父进程匹配。[src/ui/pages/lifecycle_page.rs](../src/ui/pages/lifecycle_page.rs) 管理追踪列表、搜索和详情导航。
 - [src/ui/pages/alerts_page.rs](../src/ui/pages/alerts_page.rs) 展示最高占用和计时状态，[alerts_page/](../src/ui/pages/alerts_page/) 管理提醒记录、应用内提示及设置弹窗。[应用规则编辑器](../src/ui/pages/alerts_page/editor/applications.rs) 供设置页与进程菜单共用，草稿确认前不改动检测器。
-- [提醒历史](../src/ui/pages/alerts_page/history.rs) 按触发日期、进程名或 PID、指标、范围和静音状态筛选，虚拟滚动只绘制可见行。历史记录与实时记录共用快照窗口。跨会话快照没有 `Instant`，不会定位到本次运行的进程或成员曲线。
+- [快捷静音](../src/ui/pages/alerts_page/quiet.rs) 供浮窗、记录和排行共用，并管理尚未到期的条目。[冷却设置](../src/ui/pages/alerts_page/editor/applications/cooldown.rs) 在草稿中预览时长变化。[降噪统计](../src/ui/pages/alerts_page/history/analysis/breakdown.rs) 允许按触发原因查看相应的提醒。
+- [提醒历史](../src/ui/pages/alerts_page/history.rs) 按触发日期、进程名或 PID、指标、范围和通知状态筛选，虚拟滚动只绘制可见行。历史记录与实时记录共用快照窗口。跨会话快照没有 `Instant`，不会定位到本次运行的进程或成员曲线。
 - [统计分析](../src/ui/pages/alerts_page/history/analysis.rs) 仅在打开统计页时汇总同一份筛选结果。历史与活动记录没有变化时复用结果。切换排序只重排已有汇总。[趋势图](../src/ui/pages/alerts_page/history/analysis/chart.rs) 和[应用排行](../src/ui/pages/alerts_page/history/analysis/ranking.rs) 按日期或完整名称与检测范围进一步筛选，返回时保留原有条件。
 - [提醒详情](../src/ui/pages/alerts_page/details.rs) 按本次运行的提醒 ID 更新，使用原始进程实例与采样时刻进入曲线。[复制报告](../src/ui/pages/alerts_page/details/report.rs) 直接读取两份提醒快照，不依赖实时列表、当前规则或曲线缓存。
 - [src/ui/pages/network_page/](../src/ui/pages/network_page/) 负责将连接关联到同一轮采样的进程，处理查询、筛选、排序、连接列表与详情面板。

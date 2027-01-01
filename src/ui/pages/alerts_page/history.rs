@@ -5,7 +5,7 @@ mod filters;
 
 use super::{Alert, Page, Report, Theme, records};
 use crate::{
-    model::alerts::{Archive, ArchiveAction, Scope, statistics::Statistics},
+    model::alerts::{Archive, ArchiveAction, Scope, quiet::Category, statistics::Statistics},
     ui::{
         brand::Symbol,
         components::{action, header_button, heading, icon, panel, row, segment, status_chip},
@@ -21,11 +21,13 @@ use std::sync::Arc;
 pub(super) enum Action {
     Snapshot(Arc<Alert>),
     Rule(String, Scope),
+    Quiet(String, Scope),
 }
 
 enum Focus {
     Application(Arc<str>, Scope),
     Day(NaiveDate),
+    Category(Category),
 }
 
 #[derive(Default)]
@@ -78,6 +80,9 @@ impl History {
                 let exact = name.to_lowercase();
                 self.rows
                     .retain(|e| e.scope == *scope && e.name.to_lowercase() == exact);
+            }
+            Some(Focus::Category(category)) => {
+                self.rows.retain(|e| e.origin.category() == *category)
             }
             Some(Focus::Day(date)) => self
                 .rows
@@ -161,7 +166,6 @@ impl History {
             }
         } else {
             self.list(ui, t, area, archive, compact)
-                .map(Action::Snapshot)
         };
         self.dialog(ui.ctx(), t);
         selected
@@ -181,7 +185,7 @@ impl History {
         area: Rect,
         archive: &Archive,
         compact: bool,
-    ) -> Option<Arc<Alert>> {
+    ) -> Option<Action> {
         panel(ui.painter(), area, t);
         let head = Rect::from_min_size(
             area.min,
@@ -191,6 +195,7 @@ impl History {
             let label = match focus {
                 Focus::Application(name, scope) => format!("{}  ·  {}", scope.label(), name),
                 Focus::Day(date) => date.format("%Y-%m-%d").to_string(),
+                Focus::Category(category) => category.label().to_owned(),
             };
             let count = ui.painter().text(
                 head.right_center() - vec2(16.0, 0.0),
@@ -274,8 +279,8 @@ impl History {
                         );
                         let id_ui =
                             ui.new_child(egui::UiBuilder::new().id_salt(key).max_rect(rect));
-                        if records::history_row(&id_ui, t, rect, event, narrow) {
-                            selected = Some(event.clone());
+                        if let Some(choice) = records::history_row(&id_ui, t, rect, event, narrow) {
+                            selected = Some(choice);
                         }
                     }
                 });
@@ -400,7 +405,7 @@ impl History {
             p.text(
                 label.right_center() + vec2(15.0, 0.0),
                 Align2::LEFT_CENTER,
-                format!("静音 {} 条", self.muted),
+                format!("静音与冷却 {} 条", self.muted),
                 FontId::proportional(13.0),
                 t.muted,
             );

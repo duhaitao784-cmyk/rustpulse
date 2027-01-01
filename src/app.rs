@@ -98,6 +98,39 @@ impl RustPulse {
         }
     }
 
+    fn apply_quiet(&mut self, ctx: &egui::Context, change: crate::model::alerts::quiet::Change) {
+        use crate::model::alerts::quiet::Mode;
+        let current = &self.alerts.report.rules;
+        let now = chrono::Utc::now();
+        let Some(rules) = change.apply(current, now) else {
+            return;
+        };
+        let timed = current
+            .snoozes
+            .find(&change.name, change.scope, now)
+            .is_some_and(|e| e.until.is_some());
+        let persist = timed || !matches!(change.mode, Mode::Session | Mode::Resume);
+        const FAILED: &str = "无法保存静音变更，仅本次运行生效，请检查提醒设置和目录权限";
+        if persist
+            && self
+                .data_dir
+                .as_deref()
+                .is_none_or(|dir| crate::settings::save_quiet(dir, &change).is_err())
+        {
+            self.alerts.issue = Some(FAILED);
+            self.page = Page::Alerts;
+        } else {
+            if persist && self.alerts.issue == Some(FAILED) {
+                self.alerts.issue = None;
+            }
+            self.alerts.quiet_feedback(ctx, &change);
+        }
+        self.alerts.report.rules = rules.clone();
+        if let Some(monitor) = &self.monitor {
+            monitor.configure_alerts(rules);
+        }
+    }
+
     fn poll_data(&mut self) {
         if !self.live.paused
             && let Some(delivery) = self.monitor.as_ref().and_then(Monitor::poll)
@@ -362,6 +395,9 @@ impl eframe::App for RustPulse {
             if let Some(monitor) = &self.monitor {
                 monitor.configure_alerts(rules);
             }
+        }
+        if let Some(change) = self.alerts.quiet_change(ui.ctx(), theme) {
+            self.apply_quiet(ui.ctx(), change);
         }
         if !self.show_about
             && self.replay.is_none()

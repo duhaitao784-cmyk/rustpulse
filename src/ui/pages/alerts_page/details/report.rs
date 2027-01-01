@@ -57,6 +57,14 @@ pub(super) fn summary(event: &Alert, state: &str) -> String {
         end_label(event),
         event.last_high.format(stamp),
     );
+    if let Some(reason) = event.origin.quiet {
+        write!(
+            text,
+            "\n未通知原因  {}",
+            reason.description(event.trigger.wall_at.offset())
+        )
+        .unwrap();
+    }
     for (title, point) in [("触发快照", &event.trigger), ("峰值快照", &event.peak)] {
         write!(
             text,

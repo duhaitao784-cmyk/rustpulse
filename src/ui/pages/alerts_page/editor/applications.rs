@@ -1,7 +1,16 @@
 //! 应用规则和全局设置共用一份未应用的草稿。回到列表可继续修改其他条目。
+mod cooldown;
 mod list;
 use super::*;
-use crate::model::alerts::{AppRule, Metric};
+use crate::model::alerts::{AppRule, Metric, Report};
+use cooldown::Cooldown;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Policy {
+    Custom,
+    Mute,
+    Cooldown,
+}
 
 pub(super) struct Form {
     index: Option<usize>,
@@ -9,8 +18,10 @@ pub(super) struct Form {
     scope: Scope,
     name: String,
     enabled: bool,
-    inherit: bool,
+    policy: Policy,
+    cooldown: Option<Cooldown>,
     muted: bool,
+    cooldown_minutes: u16,
     single: Draft,
     group: Draft,
 }
@@ -45,16 +56,32 @@ impl Editor {
             scope,
             name: old.map_or(name, |a| a.name.clone()),
             enabled: old.is_none_or(|a| a.enabled),
-            inherit: old.is_some_and(|a| a.limits.is_none()),
+            policy: match old {
+                Some(app) if app.limits.is_none() && app.muted => Policy::Mute,
+                Some(app) if app.limits.is_none() => Policy::Cooldown,
+                _ => Policy::Custom,
+            },
+            cooldown: None,
             muted: old.is_some_and(|a| a.muted),
+            cooldown_minutes: old.map_or(0, |a| a.cooldown_minutes),
             single: draft(&self.single),
             group: draft(&self.group),
         });
     }
 
-    pub(super) fn edit_app(&mut self, ui: &mut Ui, t: Theme, compact: bool) -> Option<Choice> {
+    pub(super) fn edit_app(
+        &mut self,
+        ui: &mut Ui,
+        t: Theme,
+        compact: bool,
+        report: &Report,
+    ) -> Option<Choice> {
         let global = self.values();
         let form = self.form.as_mut()?;
+        if form.cooldown.is_some() {
+            form.edit_cooldown(ui, t, compact, report);
+            return None;
+        }
         let head = row(ui, if compact { 28.0 } else { 34.0 });
         icon(
             ui.painter(),
@@ -74,6 +101,7 @@ impl Editor {
             serif(20.0),
             t.fg,
         );
+        form.cooldown_button(ui, t, head);
         let on = head.right_center() - vec2(84.0, 0.0);
         switch(ui, t, on, "app-enabled", &mut form.enabled);
         ui.painter().text(
@@ -114,8 +142,12 @@ impl Editor {
         let (message, color) = match &values {
             Err(error) => (*error, t.danger),
             Ok(_) if !form.enabled => ("此规则已停用，应用后将继续使用全局规则。", t.amber),
-            Ok(_) if form.inherit || form.muted => (
+            Ok(entry) if entry.muted => (
                 "静音时仍保留记录和快照，不弹出通知，不增加未读数。",
+                t.muted,
+            ),
+            Ok(entry) if entry.cooldown_minutes > 0 => (
+                "同名应用共用冷却时间，CPU 和内存分别计时。冷却期间仍保留记录。",
                 t.muted,
             ),
             Ok(_) if form.scope == Scope::Group => {
@@ -188,7 +220,7 @@ impl Form {
         {
             return Err("该进程名在此范围已有规则，请编辑已有条目。");
         }
-        let limits = if self.inherit {
+        let limits = if self.policy != Policy::Custom {
             None
         } else {
             let limits = match self.scope {
@@ -205,7 +237,8 @@ impl Form {
             scope: self.scope,
             enabled: self.enabled,
             limits,
-            muted: self.inherit || self.muted,
+            muted: self.policy == Policy::Mute || (self.policy == Policy::Custom && self.muted),
+            cooldown_minutes: self.cooldown_minutes,
         })
     }
 
@@ -272,12 +305,19 @@ impl Form {
 
     fn fields(&mut self, ui: &mut Ui, t: Theme, compact: bool, global: Option<&Rules>) {
         let bar = row(ui, if compact { 42.0 } else { 52.0 });
-        let tabs = Rect::from_min_size(bar.left_center() - vec2(0.0, 17.0), vec2(194.0, 34.0));
+        let tabs = Rect::from_min_size(bar.left_center() - vec2(0.0, 17.0), vec2(264.0, 34.0));
         ui.painter().rect_filled(tabs, 9, t.rail);
-        for (i, title) in ["自定义阈值", "仅静音"].into_iter().enumerate() {
+        for (i, (policy, title)) in [
+            (Policy::Custom, "自定义阈值"),
+            (Policy::Mute, "仅静音"),
+            (Policy::Cooldown, "仅冷却"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let rect = Rect::from_min_size(
-                tabs.min + vec2(3.0 + i as f32 * 94.0, 3.0),
-                vec2(94.0, 28.0),
+                tabs.min + vec2(3.0 + i as f32 * 86.0, 3.0),
+                vec2(86.0, 28.0),
             );
             if segment(
                 ui,
@@ -285,15 +325,19 @@ impl Form {
                 rect,
                 ("app-mode", i),
                 title,
-                (self.inherit == (i == 1)).then_some(t.accent),
+                (self.policy == policy).then_some(t.accent),
             )
             .clicked()
             {
-                self.inherit = i == 1;
+                if policy == Policy::Cooldown {
+                    self.cooldown = Some(Cooldown::new(self.cooldown_minutes, Policy::Cooldown));
+                } else {
+                    self.policy = policy;
+                }
                 ui.ctx().request_repaint();
             }
         }
-        if self.inherit {
+        if self.policy != Policy::Custom {
             ui.painter().text(
                 bar.right_center(),
                 Align2::RIGHT_CENTER,
@@ -305,7 +349,17 @@ impl Form {
             let p = ui.painter();
             p.rect_filled(area.shrink2(vec2(0.0, 4.0)), 10, t.surface);
             let mid = area.center();
-            icon(p, mid - vec2(0.0, 31.0), icons::BELL_SLASH, 27.0, t.amber);
+            if self.policy == Policy::Mute {
+                icon(p, mid - vec2(0.0, 31.0), icons::BELL_SLASH, 27.0, t.amber);
+            } else {
+                p.text(
+                    mid - vec2(0.0, 31.0),
+                    Align2::CENTER_CENTER,
+                    format!("通知冷却 {} 分钟", self.cooldown_minutes),
+                    strong(16.0),
+                    t.accent,
+                );
+            }
             p.text(
                 mid,
                 Align2::CENTER_CENTER,

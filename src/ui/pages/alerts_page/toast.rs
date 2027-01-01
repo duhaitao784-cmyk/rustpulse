@@ -161,10 +161,27 @@ impl AlertsPage {
                     17.0,
                     fg,
                 );
-                (hide.clicked(), click.clicked())
+                let quiet = super::quiet::shortcut(
+                    ui,
+                    t,
+                    Rect::from_center_size(
+                        rect.left_bottom() + vec2(152.0, -23.0),
+                        vec2(82.0, 30.0),
+                    ),
+                    event.id,
+                    &event.name,
+                    event.scope,
+                );
+                (hide.clicked(), click.clicked(), quiet)
             })
             .inner;
-        if result.0 || result.1 {
+        if result.2 {
+            self.quick = Some(super::quiet::Dialog::Application(
+                event.name.to_string(),
+                event.scope,
+            ));
+        }
+        if result.0 || result.1 || result.2 {
             self.toast = None;
             ctx.request_repaint();
         }

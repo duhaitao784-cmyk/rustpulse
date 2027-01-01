@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 mod statistics;
 
-fn dated(mut e: Alert, age: i64) -> Alert {
+pub(super) fn dated(mut e: Alert, age: i64) -> Alert {
     let trigger = chrono::Local::now().fixed_offset() - chrono::Duration::days(age);
     let delta = trigger - e.trigger.wall_at;
     e.start += delta;
@@ -14,7 +14,7 @@ fn dated(mut e: Alert, age: i64) -> Alert {
     e
 }
 
-fn history(w: &mut Window, events: Vec<Alert>) {
+pub(super) fn history(w: &mut Window, events: Vec<Alert>) {
     let finished = events
         .into_iter()
         .map(|event| {
@@ -42,6 +42,7 @@ fn restored_snapshots_copy_original_rankings_without_replaying_a_matching_live_p
         let mut e = dated(snapshots::group_event(&mut w), 1);
         e.status = Status::Stopped;
         e.origin = Origin {
+            quiet: None,
             custom: true,
             muted: true,
         };

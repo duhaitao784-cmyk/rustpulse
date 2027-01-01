@@ -106,6 +106,7 @@ fn filtering_and_scrolling_keep_edits_attached_to_the_original_entry() {
     let mut w = Window::open(crate::MIN_SIZE);
     let entries: Vec<_> = (0..48)
         .map(|i| AppRule {
+            cooldown_minutes: 0,
             name: format!("editor-{i:02}.exe"),
             scope: Scope::Single,
             enabled: true,
@@ -293,6 +294,7 @@ fn muted_events_keep_replay_and_report_without_a_toast_or_unread_count() {
         let mut w = Window::open(size);
         let mut event = memory_event(&mut w);
         event.origin = Origin {
+            quiet: None,
             custom: true,
             muted: true,
         };
@@ -337,6 +339,7 @@ fn mixed_batch_reveals_the_first_non_muted_event_even_below_several_silent_rows(
                 id,
                 name: "quiet.exe".into(),
                 origin: Origin {
+                    quiet: None,
                     custom: false,
                     muted: true,
                 },
@@ -374,6 +377,7 @@ fn custom_only_scope_waits_for_a_matching_leader_then_shows_actual_limits() {
     };
     rules.single = rules.group;
     rules.apps = AppRules::new(vec![AppRule {
+        cooldown_minutes: 0,
         name: "Code.exe".into(),
         scope: Scope::Group,
         enabled: true,

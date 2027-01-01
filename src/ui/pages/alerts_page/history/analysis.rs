@@ -1,4 +1,5 @@
 //! 有足够高度时同时展示每日趋势与排行，小窗口共用一块可切换的区域。
+mod breakdown;
 mod chart;
 mod ranking;
 
@@ -21,12 +22,20 @@ pub(super) enum Selection {
     Reset,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    #[default]
+    Ranking,
+    Trend,
+    Quiet,
+}
+
 #[derive(Default)]
 pub(super) struct Analysis {
     pub data: Statistics,
     pub sort: Sort,
     pub reset: bool,
-    trend: bool,
+    section: Section,
 }
 
 impl Analysis {
@@ -36,7 +45,7 @@ impl Analysis {
         let top_h = if compact || empty {
             area.height()
         } else {
-            (area.height() * 0.40).clamp(174.0, 266.0)
+            (area.height() * 0.40 + 26.0).clamp(205.0, 292.0)
         };
         let top = Rect::from_min_size(area.min, vec2(area.width(), top_h));
         panel(ui.painter(), top, t);
@@ -49,8 +58,12 @@ impl Analysis {
         };
         let overview = Rect::from_min_size(area.min, vec2(area.width(), overview_h));
         self.overview(ui, t, overview);
-        let line_h = if compact { 40.0 } else { 39.0 };
-        let mut controls = Rect::from_min_size(overview.left_bottom(), vec2(area.width(), line_h));
+        let extra = if compact || empty { 0.0 } else { 37.0 };
+        let line_h = if compact { 40.0 } else { 37.0 };
+        let mut controls = Rect::from_min_size(
+            overview.left_bottom() + vec2(0.0, extra),
+            vec2(area.width(), line_h),
+        );
         let plot = Rect::from_min_max(controls.left_bottom(), top.max);
         controls = controls.shrink2(vec2(if compact { 8.0 } else { 17.0 }, 0.0));
         if filtered {
@@ -110,20 +123,41 @@ impl Analysis {
             return None;
         }
         if compact {
-            let switch =
-                Rect::from_center_size(controls.left_center() + vec2(55.0, 0.0), vec2(110.0, 32.0));
+            let width = if controls.width() < 365.0 {
+                138.0
+            } else {
+                156.0
+            };
+            let switch = Rect::from_center_size(
+                controls.left_center() + vec2(width / 2.0, 0.0),
+                vec2(width, 32.0),
+            );
             if tabs(
                 ui,
                 t,
                 switch,
                 "statistics-section",
-                &mut self.trend,
-                [(false, "排行"), (true, "趋势")],
+                &mut self.section,
+                [
+                    (Section::Ranking, "排行"),
+                    (Section::Trend, "趋势"),
+                    (Section::Quiet, "降噪"),
+                ],
             ) {
                 ui.ctx().request_repaint();
             }
             controls.min.x = switch.right() + 8.0;
-            if self.trend {
+            if self.section == Section::Quiet {
+                ui.painter().text(
+                    controls.left_center() + vec2(6.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    "点击分类查看提醒",
+                    FontId::proportional(12.5),
+                    t.muted,
+                );
+                return self.breakdown(ui, t, plot, true);
+            }
+            if self.section == Section::Trend {
                 chart::legend(ui, t, controls, self.data.counts);
                 return chart::show(ui, t, plot, &self.data.days);
             }
@@ -131,6 +165,10 @@ impl Analysis {
             return self.ranking(ui, t, plot);
         }
 
+        let breakdown = Rect::from_min_size(overview.left_bottom(), vec2(area.width(), extra));
+        if let Some(choice) = self.breakdown(ui, t, breakdown, false) {
+            return Some(choice);
+        }
         let p = ui.painter();
         let title = p.text(
             controls.left_center(),
@@ -249,11 +287,11 @@ impl Analysis {
                 "按完整进程名去重，忽略大小写。同名的单进程和进程组算一个应用。",
             ),
             (
-                "静音次数",
+                "静音与冷却",
                 format!("{} 次", self.data.muted),
                 icons::BELL_SLASH,
                 t.purple,
-                "按触发时的静音状态统计。",
+                "主动静音、限时静音与冷却抑制的总次数。统计依据为触发时的通知状态。",
             ),
             (
                 "最长超限",

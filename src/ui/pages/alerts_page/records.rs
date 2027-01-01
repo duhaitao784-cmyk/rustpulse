@@ -34,6 +34,7 @@ enum RowMode {
 
 enum Review {
     Snapshot,
+    Quiet,
     Process,
     System,
 }
@@ -63,16 +64,18 @@ impl AlertsPage {
             || self.groups_only
             || self.report.events.iter().any(|e| e.scope == Scope::Group);
         let narrow = ui.available_width() < if has_groups { 900.0 } else { 810.0 };
-        let short = ui.available_height() < 200.0;
-        let header = if short {
+        let height = (ui.available_height() - 2.0).max(112.0);
+        let short = height < 200.0;
+        let header = if height < 168.0 {
+            38.0
+        } else if short {
             44.0
-        } else if ui.available_height() < 250.0 {
+        } else if height < 250.0 {
             48.0
         } else {
             58.0
         };
-        let minimum = if narrow { 168.0 } else { 184.0 };
-        let area = row(ui, (ui.available_height() - 2.0).max(minimum));
+        let area = row(ui, height);
         let p = ui.painter();
         panel(p, area, t);
         let l = area.left() + 18.0;
@@ -182,13 +185,37 @@ impl AlertsPage {
             .iter()
             .filter(|e| self.includes(e))
             .collect();
-        let footer_height = if short { 30.0 } else { 39.0 };
+        let footer_height = if short { 28.0 } else { 39.0 };
         let mut body = Rect::from_min_max(
             area.min + vec2(1.0, header),
             area.max - vec2(1.0, footer_height),
         );
         p.hline(l..=r, body.bottom(), t.border());
-        let footer = if entries.is_empty() {
+        let snoozes = self.report.rules.snoozes.active(chrono::Utc::now()).count();
+        if snoozes != 0 {
+            let at = pos2(r - 58.0, body.bottom() + footer_height * 0.5);
+            let area = Rect::from_center_size(at, vec2(116.0, 28.0));
+            let click =
+                action(ui, area, "active-snoozes").on_hover_text("查看剩余时间或提前解除限时静音");
+            if click.hovered() || click.has_focus() {
+                p.rect_filled(area, 6, t.blue.gamma_multiply(0.10));
+            }
+            icon(p, at - vec2(43.0, 0.0), icons::BELL_SLASH, 16.0, t.blue);
+            p.text(
+                at + vec2(9.0, 0.0),
+                Align2::CENTER_CENTER,
+                format!("限时静音 {snoozes}"),
+                strong(13.0),
+                t.blue,
+            );
+            if click.clicked() {
+                self.quick = Some(super::quiet::Dialog::Active);
+                ui.ctx().request_repaint();
+            }
+        }
+        let footer = if snoozes != 0 && area.width() < 780.0 {
+            "静音期间继续记录超限和峰值"
+        } else if entries.is_empty() {
             "保留本次运行中最近 100 条已结束的提醒"
         } else if paused {
             "查看快照保持暂停，打开进程或整机曲线会恢复刷新"
@@ -269,7 +296,7 @@ impl AlertsPage {
             );
             return None;
         }
-        if !narrow {
+        if !narrow && body.height() >= 110.0 {
             table_header(ui, t, &mut body);
         } else {
             p.hline(l..=r, body.top(), t.border());
@@ -304,6 +331,13 @@ impl AlertsPage {
                             self.details = Some(Details::new(event));
                             ui.ctx().request_repaint();
                         }
+                        Some(Review::Quiet) => {
+                            self.quick = Some(super::quiet::Dialog::Application(
+                                event.name.to_string(),
+                                event.scope,
+                            ));
+                            ui.ctx().request_repaint();
+                        }
                         Some(Review::Process) => {
                             self.replay = Some(ReplayRequest::from_alert(event, at));
                         }
@@ -331,8 +365,18 @@ pub(super) fn status(t: Theme, state: Status) -> (&'static str, Color32) {
     }
 }
 
-pub(super) fn history_row(ui: &Ui, t: Theme, area: Rect, event: &Alert, narrow: bool) -> bool {
-    draw_event(ui, t, area, event, narrow, RowMode::History).is_some()
+pub(super) fn history_row(
+    ui: &Ui,
+    t: Theme,
+    area: Rect,
+    event: &std::sync::Arc<Alert>,
+    narrow: bool,
+) -> Option<super::history::Action> {
+    use super::history::Action;
+    match draw_event(ui, t, area, event, narrow, RowMode::History)? {
+        Review::Quiet => Some(Action::Quiet(event.name.to_string(), event.scope)),
+        _ => Some(Action::Snapshot(event.clone())),
+    }
 }
 
 fn draw_event(
@@ -361,6 +405,9 @@ fn draw_event(
     );
     if record.hovered() || record.has_focus() {
         p.rect_filled(rect, 0, t.surface);
+    }
+    if record.secondary_clicked() && crate::model::alerts::AppRule::valid_name(&event.name) {
+        return Some(Review::Quiet);
     }
     let delivery = match event.notification.get() {
         Some(NotificationResult::Submitted) => {
@@ -394,7 +441,7 @@ fn draw_event(
         peak,
         duration,
         state,
-        event.origin.label(),
+        event.origin_details(),
     ));
     p.hline(l..=r - 18.0, rect.bottom(), t.border());
     let at = pos2(l + 16.0, if narrow { y - 22.0 } else { y });
@@ -424,11 +471,14 @@ fn draw_event(
         format!(
             "PID {}  ·  {}",
             event.key.pid,
-            event.trigger.wall_at.format(if event.key.pid > 99_999 {
-                "%m-%d %H:%M"
-            } else {
-                "%m-%d %T"
-            })
+            event.trigger.wall_at.format(
+                if event.key.pid > 99_999 || (event.origin.quiet.is_some() && rect.width() < 510.0)
+                {
+                    "%m-%d %H:%M"
+                } else {
+                    "%m-%d %T"
+                }
+            )
         )
     } else if narrow {
         format!("PID {}   ·   {}", event.key.pid, event.trigger.time())
@@ -436,7 +486,12 @@ fn draw_event(
         format!("PID {}", event.key.pid)
     };
     if event.origin.muted {
-        pid.push_str("  ·  静音");
+        pid.push_str(match event.origin.quiet {
+            Some(crate::model::alerts::quiet::Suppression::Cooldown(_)) => "  ·  冷却",
+            Some(_) if narrow && rect.width() < 510.0 => "  ·  限时",
+            Some(_) => "  ·  限时静音",
+            None => "  ·  静音",
+        });
     } else if event.origin.custom {
         pid.push_str("  ·  专属");
     }
@@ -448,7 +503,11 @@ fn draw_event(
         t.muted,
     );
     let (symbol, color) = style(metric, t);
-    let tag = Rect::from_center_size(pos2(r - 120.0, at.y), vec2(68.0, 25.0));
+    let tag = Rect::from_center_size(pos2(r - 120.0, at.y - 11.0), vec2(68.0, 22.0));
+    let mute = Rect::from_center_size(pos2(r - 120.0, at.y + 13.0), vec2(68.0, 23.0));
+    if super::quiet::shortcut(ui, t, mute, event.id, &event.name, event.scope) {
+        return Some(Review::Quiet);
+    }
     p.rect_filled(tag, 6, fg.gamma_multiply(0.12));
     p.text(tag.center(), Align2::CENTER_CENTER, state, strong(12.0), fg);
     if narrow {
